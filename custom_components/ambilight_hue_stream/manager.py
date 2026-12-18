@@ -329,6 +329,7 @@ class Manager:
         self._auto_prev: bool | None = None  # what the auto start / stop saw last, to act only on changes
         self._auto_retry: asyncio.TimerHandle | None = None
         self._auto_failures = 0
+        self._auto_mode = entry.options.get(OPT_AUTO, AUTO_OFF)
         self._closing = False
         self._auth_reported = False
         self._nettest_lock = asyncio.Lock()
@@ -407,6 +408,7 @@ class Manager:
             "active": self.active,
             "presets": self.presets,
             "hue_channels": self.hue_channels,
+            "auto": self.auto_status(),
         }
 
     # ---- presets -------------------------------------------------------
@@ -524,10 +526,40 @@ class Manager:
     @callback
     def options_changed(self) -> None:
         """The options (auto start, input presets) were saved: apply them now."""
-        self._cancel_auto_retry()
-        self._auto_prev = None
-        self._evaluate_auto()
+        mode = self.entry.options.get(OPT_AUTO, AUTO_OFF)
+        if mode != self._auto_mode:  # another preset for an input must not restart a sync that was stopped by hand
+            self._auto_mode = mode
+            self._cancel_auto_retry()
+            self._auto_prev = None
+            self._evaluate_auto()
         self.notify()
+
+    def auto_status(self) -> dict:
+        """The options as the panel shows them."""
+        options = self.entry.options
+        return {
+            "mode": options.get(OPT_AUTO, AUTO_OFF),
+            "has_adb": self.adb is not None,
+            "input": self.source_key(self.adb.source if self.adb else None),
+            "presets": {k: pid for k in SOURCE_KEYS if (pid := options.get(OPT_PRESET_PREFIX + k)) in self.presets},
+        }
+
+    @callback
+    def set_auto(self, mode: str | None = None, presets: dict[str, str | None] | None = None) -> None:
+        """Change the options from the panel; the same ones as under Configure. A preset of None clears that input."""
+        options = dict(self.entry.options)
+        if mode is not None:
+            if mode == AUTO_HDMI and not self.adb:
+                raise ValueError("the TV source sensor (ADB) is switched off")
+            options[OPT_AUTO] = mode
+        for key, pid in (presets or {}).items():
+            if pid is None:
+                options.pop(OPT_PRESET_PREFIX + key, None)
+            elif pid in self.presets:
+                options[OPT_PRESET_PREFIX + key] = pid
+            else:
+                raise ValueError("unknown preset")
+        self.hass.config_entries.async_update_entry(self.entry, options=options)
 
     @callback
     def _evaluate_auto(self) -> None:

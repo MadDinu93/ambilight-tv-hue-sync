@@ -130,3 +130,22 @@ test("a TV zone is saved for the light, not for its number", () => {
   select.onchange();
   assert.deepEqual(p._draft.native_zones, { "rid:0": 7 });
 });
+
+test("automatic start is saved from the panel, and a refusal puts the old choice back", async () => {
+  const auto = { mode: "off", has_adb: true, input: "hdmi1", presets: {} };
+  const selects = [{ dataset: {}, value: "tv_on" }, { dataset: { input: "app" }, value: "" }];
+  const box = { innerHTML: "", querySelectorAll: () => selects }, now = {};
+  const p = open({ set_auto: (x) => (x.mode ? { auto: { ...auto, mode: x.mode } } : new Error("no")) });
+  p.shadowRoot = { getElementById: (id) => ({ auto: box, "auto-now": now })[id] ?? null };
+  p._state = state(undefined, { auto });
+  p._renderAuto();
+  assert.match(box.innerHTML, /HDMI 1 <span class="tag on">now/);
+  await selects[0].onchange();
+  assert.deepEqual(p.sent.at(-1), ["set_auto", { mode: "tv_on" }]);
+  assert.equal(now.textContent, "· With the TV");
+  p._msg = async () => { throw new Error("Unauthorized"); };
+  box.innerHTML = "";
+  await selects[1].onchange();
+  assert.match(alerts.at(-1), /Unauthorized/);
+  assert.match(box.innerHTML, /value="tv_on" selected/);
+});

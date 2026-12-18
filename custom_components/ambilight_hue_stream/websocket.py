@@ -9,7 +9,7 @@ from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntr
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
-from .const import DOMAIN
+from .const import AUTO_HDMI, AUTO_OFF, AUTO_TV_ON, DOMAIN, SOURCE_KEYS
 from .manager import MAX_IMPORT
 
 
@@ -37,7 +37,7 @@ def _lights(hass: HomeAssistant) -> list[dict]:
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_connection_test, ws_import, ws_detect_rate):
+    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_connection_test, ws_import, ws_detect_rate, ws_set_auto):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -162,6 +162,26 @@ def ws_import(hass, connection, msg):
         return
     result = mgr.import_presets(msg["presets"])
     connection.send_result(msg["id"], {**result, **mgr.status(), "lights": _lights(hass)})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_auto",
+        vol.Optional("entry_id"): str,
+        vol.Optional("mode"): vol.In((AUTO_OFF, AUTO_TV_ON, AUTO_HDMI)),
+        vol.Optional("presets"): {vol.In(SOURCE_KEYS): vol.Any(str, None)},
+    }
+)
+@callback
+def ws_set_auto(hass, connection, msg):
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
+    try:
+        mgr.set_auto(msg.get("mode"), msg.get("presets"))
+    except ValueError as exc:
+        return connection.send_error(msg["id"], "invalid", str(exc))
+    _reply(hass, connection, msg, mgr)
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/refresh_positions", vol.Optional("entry_id"): str})

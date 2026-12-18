@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.10.4
+
+Restart Home Assistant after updating.
+
+### New
+
+- **Automatic start in the panel**: start and stop with the TV or on HDMI inputs, and a preset per input, can now be set in the panel too. They are the same options as under *Configure* on the integration.
+
+### Fixed
+
+- Choosing another preset for an input no longer restarts a sync that you stopped yourself.
+
 ## 0.10.3
 
 Restart Home Assistant after updating.

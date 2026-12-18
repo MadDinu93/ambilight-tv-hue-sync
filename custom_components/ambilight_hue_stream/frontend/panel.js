@@ -61,6 +61,12 @@ const placeName = (x, z) => {
   const step = (v) => (v < -1.05 ? 0 : v < -0.33 ? 1 : v <= 0.33 ? 2 : v <= 1.05 ? 3 : 4);
   return `${["Below the TV", "Lower part", "Middle height", "Upper part", "Above the TV"][step(z)]}, ${["left of the TV", "left side", "center", "right side", "right of the TV"][step(x)]}`;
 };
+const AUTO_MODES = [
+  { value: "off", label: "Off (start and stop yourself)", short: "Off" },
+  { value: "tv_on", label: "When the TV turns on", short: "With the TV", hint: "Starts with any input or app, and stops when the TV goes to standby. If you stop it yourself, it stays stopped until the TV has been off." },
+  { value: "hdmi", label: "Only on HDMI inputs", short: "On HDMI inputs", hint: "Stops on standby, and when the TV shows an app or another input. If you stop it yourself, it stays stopped until the TV leaves HDMI or has been off." },
+];
+const TV_INPUTS = { hdmi1: "HDMI 1", hdmi2: "HDMI 2", hdmi3: "HDMI 3", hdmi4: "HDMI 4", app: "Apps (Google TV, streaming)", other: "Other inputs (TV tuner)" };
 const lightName = (c) => (c.name ? `${c.id} · ${c.name}` : `Light ${c.id}`);
 const SMOOTHING_MODES = [
   { value: "standard", label: "Standard (sliders below)", hint: "Colour and brightness smoothing follow the two sliders below." },
@@ -159,6 +165,7 @@ class AmbilightHuePanel extends HTMLElement {
     this._state = state;
     const changed = this._merge(state.presets[this._editId]);
     this._renderStatus();
+    this._renderAuto();
     this._renderPresets();
     this._renderEditorHead();
     if (changed.some((k) => k !== "extra_lights" && k !== "name")) this._renderEditor();
@@ -239,7 +246,7 @@ class AmbilightHuePanel extends HTMLElement {
       const r = await this._msg("save", { preset_id: id, preset: sent });
       this._state = { ...this._state, presets: r.presets, active: r.active };
       if (id === this._editId && r.presets[id]) this._settle(sent, r.presets[id]);
-      this._renderPresets(); this._renderManage(); this._renderEditorHead(); this._renderLightsBar();
+      this._renderAuto(); this._renderPresets(); this._renderManage(); this._renderEditorHead(); this._renderLightsBar();
       return true;
     } catch (e) {
       alert(`Could not save: ${e.message || e}`);  // e.g. a user who is not an administrator
@@ -338,6 +345,7 @@ class AmbilightHuePanel extends HTMLElement {
         <div class="wrap">
           <div class="card ctl" id="status"></div>
           <div class="card"><div class="h">Presets</div><div class="chips" id="presets"></div></div>
+          <details class="card fold" id="auto-fold"><summary><span>Automatic start <span class="muted" id="auto-now"></span></span></summary><div id="auto"></div></details>
           <div class="card" id="editor"></div>
           <details class="card fold" id="lights-fold"><summary>Light positions &amp; non-Hue lights</summary><div id="lights"></div></details>
           <details class="card fold" id="manage"><summary>Manage presets</summary><div id="manage-body"></div></details>
@@ -348,6 +356,7 @@ class AmbilightHuePanel extends HTMLElement {
       this._built = true;
     }
     this._renderStatus();
+    this._renderAuto();
     this._renderNetTest();
     this._renderPresets();
     this._renderEditor();
@@ -375,6 +384,37 @@ class AmbilightHuePanel extends HTMLElement {
           <span class="muted">${facts.map(esc).join(" · ")}</span></div>
       </div>`);
     el.querySelector("#run").onclick = () => this._toggleRun();
+  }
+
+  // The same options as under Configure on the integration; every choice is saved right away.
+  _renderAuto() {
+    const el = this.shadowRoot.getElementById("auto");
+    const a = this._state.auto;
+    if (!el || !a) return;
+    const mode = AUTO_MODES.find((m) => m.value === a.mode) || AUTO_MODES[0];
+    this.shadowRoot.getElementById("auto-now").textContent = `· ${mode.short}`;
+    const off = a.has_adb ? "" : "disabled";
+    this._setHtml(el, `
+      <div class="field"><label for="auto-mode">Start and stop automatically</label>
+        <select id="auto-mode">${AUTO_MODES.map((m) => `<option value="${m.value}" ${m === mode ? "selected" : ""} ${m.value === "hdmi" ? off : ""}>${m.label}</option>`).join("")}</select>
+        <small>${mode.hint ?? ""}</small></div>
+      <div class="sub">Preset per input <span class="muted">(activated when the TV switches to that input)</span></div>
+      ${a.has_adb ? "" : `<div class="muted">The TV source sensor (ADB) is switched off, so the TV's input is not known. HDMI inputs and a preset per input need it; it is chosen when the integration is added.</div>`}
+      ${Object.entries(TV_INPUTS).map(([k, name]) => `<div class="field"><label for="auto-${k}">${name}${a.input === k ? ` <span class="tag on">now</span>` : ""}</label>
+        <select id="auto-${k}" data-input="${k}" ${off}><option value="">Keep the active preset</option>${Object.entries(this._state.presets).map(([id, p]) => `<option value="${esc(id)}" ${a.presets[k] === id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>`).join("")}`);
+    el.querySelectorAll("select").forEach((s) => {
+      s.onchange = () => this._setAuto(s.dataset.input ? { presets: { [s.dataset.input]: s.value || null } } : { mode: s.value });
+    });
+  }
+
+  async _setAuto(change) {
+    try {
+      this._state = { ...this._state, auto: (await this._msg("set_auto", change)).auto };
+    } catch (e) {
+      this.shadowRoot.getElementById("auto")._html = null; // put the old choice back
+      alert(`Could not save: ${e.message || e}`);
+    }
+    this._renderAuto();
   }
 
   // Replace the content of `el`, but only when it differs: a click is lost if its button is replaced halfway.

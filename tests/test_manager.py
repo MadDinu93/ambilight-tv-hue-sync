@@ -256,3 +256,33 @@ async def test_rate_test_listens_in_the_event_loop(hass):
     with patch.object(ratetest, "STEP_S", 0.5), patch.object(ratetest, "SETTLE_S", 0):
         step = await ratetest._step(hass, "light.lamp", {}, lambda c, rgb: ((), "turn_on", {"brightness": round(rgb[0] * 255)}), 10)
     assert step["ok"] and step["echoed_pct"] == 100
+
+
+async def test_automatic_start_is_set_from_the_panel(hass, integration):
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    mgr.tv_online = True
+    connection = Mock()
+
+    async def send(**change):
+        connection.reset_mock()
+        websocket.ws_set_auto.__wrapped__(hass, connection, {"id": 1, **change})
+        await hass.async_block_till_done()
+
+    await send(mode="tv_on")
+    assert entry.options == {"auto_mode": "tv_on"} and mgr.streamer.running
+    assert connection.send_result.call_args[0][1]["auto"]["mode"] == "tv_on"
+
+    await mgr.async_stop()
+    await send(presets={"hdmi1": "movie"})
+    assert entry.options == {"auto_mode": "tv_on", "preset_hdmi1": "movie"}
+    assert not mgr.streamer.running  # stopped by hand: choosing a preset does not start it again
+    mgr.on_tv_source("HDMI 1")
+    assert mgr.active == "movie"
+
+    await send(presets={"hdmi1": None})
+    assert entry.options == {"auto_mode": "tv_on"}
+    for refused in ({"mode": "hdmi"}, {"presets": {"app": "nope"}}):  # no ADB here; no such preset
+        await send(**refused)
+        assert connection.send_error.called and entry.options == {"auto_mode": "tv_on"}
