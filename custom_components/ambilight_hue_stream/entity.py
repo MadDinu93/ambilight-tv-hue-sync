@@ -15,6 +15,7 @@ class AmbiHueEntity(Entity):
 
     def __init__(self, entry, key: str):
         self._mgr = entry.runtime_data
+        self._signal = self._mgr.signal
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_translation_key = key
         self._attr_device_info = DeviceInfo(
@@ -25,4 +26,4 @@ class AmbiHueEntity(Entity):
         )
 
     async def async_added_to_hass(self) -> None:
-        self.async_on_remove(async_dispatcher_connect(self.hass, self._mgr.signal, self.async_write_ha_state))
+        self.async_on_remove(async_dispatcher_connect(self.hass, self._signal, self.async_write_ha_state))

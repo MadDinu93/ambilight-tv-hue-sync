@@ -20,7 +20,7 @@ That removes the ~1 s lag of REST-based setups, which are limited by the bridge 
 - **Smoothing** with separate time constants for colour and brightness, or an experimental filter that mimics the TV's own.
 - **Native preset**: reproduces the look of the TV's built-in Ambilight+Hue, including an adjustable "native delay" that emulates its slower, REST-like behaviour.
 - **TV Ambilight Style** preset: follows the style selected on the TV (Standard, Cinema, Sports, Game), its Ambilight brightness and saturation.
-- Optional **non-Hue lights** per preset (any `light.*` entity), driven with a rate-limited `light.turn_on` and restored to their previous state when the stream stops. Lights that cannot show colour are supported too: white-temperature lights follow the warmth of the scene, brightness-only lights its brightness, and plain on/off lights switch on bright scenes.
+- Optional **non-Hue lights** per preset (any `light.*` entity), driven with a rate-limited `light.turn_on` and restored to their previous state when the stream stops. Lights that cannot show colour are supported too: white-temperature lights follow the warmth of the scene, brightness-only lights its brightness, and plain on/off lights switch on bright scenes (at most once every 3 seconds).
 - **Optional automatic start and stop** (off by default): start when the TV turns on, or only while it shows an HDMI input, and stop on standby. You can also choose a **preset for each TV input** (HDMI 1 to 4, apps, other). Both are in *Configure* on the integration (the input is read over ADB).
 - **Presets can be shared**: export one preset or all of them as a JSON file in the panel, and import a file from someone else (imports never overwrite, and lights that do not exist in your Home Assistant are left out).
 - Entities: a `switch` to start/stop the stream, a `select` for the active preset, a `number` for the maximum brightness, sensors for the average screen colour and the active TV input, a button to refresh the light positions, and diagnostic entities (sync status, TV read latency and rate, TV reachable).
@@ -123,10 +123,10 @@ The same TV on 2.4 GHz Wi-Fi measured roughly 280 ms ping with a 6 Mbit/s link, 
 |---|---|
 | Lights follow | Which screen-edge pixels each light follows (see below). |
 | Smoothing | Standard (two sliders) or the experimental TV filter. |
-| Native delay | 0 % = as fast as possible, 100 % = like the TV's own Ambilight+Hue (slow Hue transitions, one light updated at a time). |
+| Native delay | 0 % = as fast as possible, 100 % = like the TV's own Ambilight+Hue (slow Hue transitions, one light updated at a time; up to about 2 s behind the picture). Off by default. |
 | Gain / Curve | How strongly the TV's (low) measured values are boosted, and the brightness response. |
 | Min / Max brightness | The range the lights use on lit scenes. |
-| Saturation | Above 1 = more vivid, below 1 = more pastel. |
+| Saturation | Above 1 = more vivid, below 1 = more pastel. The Native preset starts at 0.55, to match the LEDs behind the TV (compared by eye on one TV). |
 | Ambilight on dark content | Glow kept on near-black scenes (Off / Low / Medium / High). |
 | Non-Hue lights | Extra `light.*` entities with their own position on the screen (see below). |
 
@@ -184,12 +184,12 @@ Both are off until you turn them on; without them you start and stop the sync yo
 Open the integration in **Settings → Devices & services** and choose **Configure**:
 
 - *Start and stop automatically*: **Off** (default), **when the TV is on** (stop on standby), or **when the TV shows an HDMI input** (needs the TV source sensor over ADB).
-  It acts when the TV or the input *changes*, so a sync you stopped by hand stays stopped until then.
+  It acts when the TV or the input *changes*, so a sync you stopped by hand stays stopped until then. If an automatic start cannot reach the bridge, it is tried again.
 - *Preset for HDMI 1 to 4, apps and other inputs*: the preset that is activated when the TV switches to that input.
 
 ### When the TV or the bridge has a new address, or stops accepting the integration
 
-- **Reconfigure** (on the integration's menu) changes the TV and bridge IP addresses; both are checked first.
+- **Reconfigure** (on the integration's menu) changes the TV and bridge IP addresses; both are checked first. If the bridge shows another certificate than the saved one, you are asked to confirm it.
 - If the pairing with the TV, the Hue key, or the bridge's certificate stops being accepted, Home Assistant offers a repair that renews just that part.
 - **Download diagnostics** (same menu) gives a report for bug reports; addresses, keys and passwords are removed from it.
 
@@ -246,6 +246,16 @@ REST-based approaches queue up with several lights. The bridge-to-light radio ho
 - The *TV zones* layout assumes the 3 / 7 / 3 / 8 pixel ring of the tested TV; on a differently sized ring it falls back to the nearest zone on the light's side.
 - On this firmware the TV's own Ambilight output is not exposed, so the style presets emulate it instead of copying it.
 - A slow or unstable connection to the TV adds delay to the lights (see *Network and delay*); a TV that is short on memory can also answer slowly. The stream stops if the TV does not answer for 15 seconds.
+
+## Development
+
+```
+pip install -r requirements_test.txt        # Python 3.12
+pytest
+node --test tests/panel.test.mjs
+```
+
+The tests run in a real Home Assistant core with a fake TV and bridge, so no devices are needed.
 
 ## License
 

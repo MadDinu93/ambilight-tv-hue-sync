@@ -1,5 +1,41 @@
 # Changelog
 
+## 0.10.2
+
+Restart Home Assistant after updating.
+
+### Fixed
+
+- **Diagnostics no longer contain the TV's address** (it was part of the entry's unique id) or addresses inside error texts. If you shared a diagnostics file before, it may show your TV's local IP address.
+- **Non-Hue lights no longer flash back to their own state** whenever a slider is moved during the sync; that now only happens when the lights themselves are changed.
+- **Lights are put back when Home Assistant stops or restarts** during the sync.
+- Starting or stopping from the panel, or activating the preset being edited, no longer discards unsaved lights and sliders.
+- The panel takes over changes made elsewhere (for example by an automation) instead of overwriting them, and keeps working after the integration reloads.
+- The automatic stop also works for TVs that keep answering in standby.
+- A minimum brightness above the maximum no longer makes bright scenes darker than dark ones.
+- With two TVs set up, each one restores its own non-Hue lights.
+- Presets always have different names; a duplicate becomes "Movie (2)". Before, the preset selector could only reach the first one.
+- An unexpected answer from the TV no longer ends the sync or the automatic start.
+- When the bridge refuses a start because another app is streaming, that app's session is no longer stopped.
+- Setup: after a wrong PIN the TV shows a new one, and a bridge that does not answer no longer loses the TV pairing.
+- Setup: the "press the link button" picture is part of the message now, so it no longer shows up as a broken image.
+- Setup: waiting for the link button no longer holds up a shutdown of Home Assistant.
+- A failed delete no longer makes later slider changes create new presets.
+
+### Improved
+
+- The Native preset starts with *Native delay* at 0 % instead of 100 %, so the lights follow the picture right away, and *Saturation* at 0.55 instead of 1.0, closer to the colors of the LEDs behind the TV. Presets you already have keep their values.
+- Placing a non-Hue light: *Left ↔ Right* and *Low ↔ High* sliders and a description such as "Upper part, left side" replace the X and Z numbers. Saved positions stay the same.
+- An automatic start that does not reach the bridge is tried again, and a start survives a lost packet.
+- Plain on/off lights no longer switch back and forth when a scene hovers around the threshold: they have separate on and off levels, and at least 3 seconds between switches.
+- *Reconfigure* asks for confirmation when the Hue bridge's new address shows another certificate.
+- Auto-configure measures more precisely.
+- Less traffic: light positions are only read while the sync runs or the panel is open, and the panel is not redrawn every second.
+
+### Changed
+
+- An entertainment area can only be set up once (before: once per TV address). Existing entries keep working.
+
 ## 0.10.1
 
 ### Improved

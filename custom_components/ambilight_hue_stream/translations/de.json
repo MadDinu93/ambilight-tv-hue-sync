@@ -63,6 +63,10 @@
           "tv_host": "IP-Adresse des Fernsehers",
           "hue_host": "IP-Adresse der Hue Bridge"
         }
+      },
+      "reconfigure_cert": {
+        "title": "Zertifikat der Hue Bridge",
+        "description": "Die Hue Bridge zeigt jetzt ein anderes Zertifikat als das bei der Einrichtung gespeicherte. Das ist nach einem Firmware-Update oder Zurücksetzen der Bridge normal, kann aber auch bedeuten, dass sich etwas in deinem Netzwerk als Bridge ausgibt. Vertraue dem neuen Zertifikat nur, wenn du die Änderung erwartet hast.\n\nFingerabdruck des neuen Zertifikats (SHA-256, Anfang): {fingerprint}"
       }
     },
     "progress": {
@@ -70,7 +74,7 @@
     },
     "error": {
       "tv_unreachable": "Der Fernseher ist nicht erreichbar oder die Kopplung konnte nicht gestartet werden.",
-      "bad_pin": "Kopplung fehlgeschlagen (falscher oder abgelaufener PIN). Gehe zurück und beginne von vorn.",
+      "bad_pin": "Kopplung fehlgeschlagen (falscher oder abgelaufener PIN). Gib den neuen PIN ein, den der Fernseher jetzt anzeigt.",
       "hue_unreachable": "Die Hue Bridge ist nicht erreichbar.",
       "link_button": "Die Link-Taste wurde nicht rechtzeitig gedrückt.",
       "no_tv": "Wähle einen Fernseher aus der Liste oder gib seine IP-Adresse ein.",
@@ -79,7 +83,7 @@
       "bridge_not_found": "Unter dieser Adresse antwortet keine kompatible Hue Bridge."
     },
     "abort": {
-      "already_configured": "Dieser Fernseher und dieser Entertainment-Bereich sind bereits eingerichtet.",
+      "already_configured": "Dieser Entertainment-Bereich ist bereits eingerichtet.",
       "no_areas": "Die Bridge hat keine Entertainment-Bereiche. Lege zuerst einen in der Hue-App an.",
       "reauth_successful": "Die Kopplung wurde erneuert.",
       "reconfigure_successful": "Die Adressen wurden aktualisiert."

@@ -24,6 +24,11 @@ class TvColor(AmbiHueEntity, SensorEntity):
     """Average Ambilight color (#rrggbb, rgb_color attribute), polled once a second."""
 
     _attr_icon = "mdi:palette"
+    _unrecorded_attributes = frozenset({"rgb_color"})  # the same value as the state
+
+    def __init__(self, entry, key: str):
+        super().__init__(entry, key)
+        self._signal = self._mgr.color_signal
 
     @property
     def available(self) -> bool:

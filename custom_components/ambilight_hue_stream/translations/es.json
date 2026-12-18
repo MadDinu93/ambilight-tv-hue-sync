@@ -63,6 +63,10 @@
           "tv_host": "Dirección IP del televisor",
           "hue_host": "Dirección IP del puente Hue"
         }
+      },
+      "reconfigure_cert": {
+        "title": "Certificado del puente Hue",
+        "description": "El puente Hue muestra ahora un certificado distinto del guardado al configurar la integración. Es normal tras actualizar el firmware o restablecer el puente, pero también puede significar que algo de tu red se hace pasar por el puente. Confía en el nuevo certificado solo si esperabas el cambio.\n\nHuella del nuevo certificado (SHA-256, inicio): {fingerprint}"
       }
     },
     "progress": {
@@ -70,7 +74,7 @@
     },
     "error": {
       "tv_unreachable": "No se pudo conectar con el televisor ni iniciar el emparejamiento.",
-      "bad_pin": "Error de emparejamiento (PIN incorrecto o caducado). Vuelve atrás y empieza de nuevo.",
+      "bad_pin": "Error de emparejamiento (PIN incorrecto o caducado). Introduce el nuevo PIN que muestra ahora el televisor.",
       "hue_unreachable": "No se pudo conectar con el puente Hue.",
       "link_button": "No se pulsó el botón del puente a tiempo.",
       "no_tv": "Elige un televisor de la lista o escribe su dirección IP.",
@@ -79,7 +83,7 @@
       "bridge_not_found": "Ningún puente Hue compatible responde en esta dirección."
     },
     "abort": {
-      "already_configured": "Este televisor y esta área de entretenimiento ya están configurados.",
+      "already_configured": "Esta área de entretenimiento ya está configurada.",
       "no_areas": "El puente no tiene áreas de entretenimiento. Crea una primero en la aplicación Hue.",
       "reauth_successful": "Se renovó el emparejamiento.",
       "reconfigure_successful": "Se actualizaron las direcciones."

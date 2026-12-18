@@ -10,7 +10,7 @@ import voluptuous as vol
 from homeassistant.components import panel_custom
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import Platform
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
@@ -18,7 +18,7 @@ from homeassistant.loader import async_get_integration
 
 from . import hue_http, websocket
 from .adb_source import AdbSource
-from .const import CONF_ADB, CONF_HUE_CERT, CONF_HUE_HOST, CONF_TV_HOST, DOMAIN, PANEL_URL, STATIC_URL, TUNABLES
+from .const import CONF_ADB, CONF_ENT_ID, CONF_HUE_CERT, CONF_HUE_HOST, CONF_TV_HOST, DOMAIN, PANEL_URL, STATIC_URL, TUNABLES
 from .manager import Manager
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.NUMBER, Platform.SWITCH, Platform.SELECT, Platform.SENSOR]
@@ -35,7 +35,7 @@ def _panel_stamp() -> int:
         return 0
 
 async def async_serve_frontend(hass: HomeAssistant) -> None:
-    """Serve the panel and the setup picture. Also called by the config flow, which on a first install runs before setup."""
+    """Serve the panel."""
     if hass.data.get(f"{DOMAIN}_static"):
         return
     hass.data[f"{DOMAIN}_static"] = True
@@ -95,6 +95,16 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     return True
 
 
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    if entry.version == 1 and entry.minor_version < 2:
+        # The unique id used to contain the TV's IP address, which can change. The area's id does not.
+        unique_id = entry.data[CONF_ENT_ID]
+        if any(e.unique_id == unique_id for e in hass.config_entries.async_entries(DOMAIN) if e is not entry):
+            unique_id = entry.unique_id  # two entries stream to the same area: leave this one as it is
+        hass.config_entries.async_update_entry(entry, unique_id=unique_id, minor_version=2)
+    return True
+
+
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if not entry.data.get(CONF_HUE_CERT):
         # Entries made before certificate pinning: trust the certificate the bridge shows now, from here on it is checked.
@@ -111,6 +121,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         mgr.adb.start()
     entry.runtime_data = mgr
     entry.async_on_unload(entry.add_update_listener(_options_updated))
+
+    async def on_stop(_event) -> None:  # entries are not unloaded when Home Assistant stops
+        await mgr.async_shutdown()
+
+    entry.async_on_unload(hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, on_stop))
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     hass.async_create_task(mgr.async_refresh_channels())
     mgr.start_color_poll()
@@ -135,7 +150,7 @@ async def _options_updated(hass: HomeAssistant, entry: ConfigEntry) -> None:
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     mgr: Manager = entry.runtime_data
-    await mgr.async_stop()
+    await mgr.async_shutdown()
     if mgr.adb:
         await mgr.adb.stop()
     if not [e for e in hass.config_entries.async_loaded_entries(DOMAIN) if e.entry_id != entry.entry_id]:

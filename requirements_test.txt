@@ -1,0 +1,4 @@
+# Brings Home Assistant 2025.1.4, the oldest supported release line (Python 3.12).
+pytest-homeassistant-custom-component==0.13.205
+adb-shell[async]>=0.4.4
+zeroconf==0.136.2

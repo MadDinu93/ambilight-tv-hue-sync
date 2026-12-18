@@ -53,6 +53,10 @@ MESH_PLATFORMS = ("mqtt", "zha", "deconz", "matter", "tradfri", "zigbee")
 MESH_MAX_HZ = 5.0
 ZIGBEE_PLATFORMS = ("mqtt", "zha", "deconz")
 EXTRA_LIGHT_MAX_HZ = 10.0
+# Plain on/off lights: brightness (0-255) at which they switch on / off, and the shortest time between two switches.
+# One shared threshold would make them (and any relay behind them) chatter when a scene hovers around it.
+ONOFF_ON, ONOFF_OFF = 48, 28
+ONOFF_MIN_S = 3.0
 
 # Where colors come from: raw video edges, or the TV's own Ambilight output (its selected style).
 SOURCES = ("video", "tv_style")
@@ -74,7 +78,9 @@ TV_MENU_BRIGHTNESS = 2130968780  # 0..10
 TV_MENU_SATURATION = 2130968782  # -2..2
 TV_STYLE_POLL_S = 2
 TV_BACKOFF_MAX_S = 15  # longest pause between requests to a TV that does not answer
-CHANNEL_REFRESH_S = 30  # how often Hue entertainment-area light positions are re-read from the bridge
+CHANNEL_REFRESH_S = 30  # how often the light positions are re-read from the bridge (while streaming or the panel is open)
+POWER_CHECK_S = 5  # while streaming: how often the TV is asked whether it went to standby
+AUTO_RETRY_S = (15, 30, 60, 120, 300)  # pauses between attempts when an automatic start did not get through
 # Emulation of the TV's Follow video styles.
 TV_VIDEO_STYLES = {
     1: {"name": "Standard", "smoothing_color": 150, "smoothing_brightness": 300, "gain": 2.2, "curve": 0.7, "saturation": 1.0},
@@ -86,10 +92,12 @@ TV_STYLE_DEFAULT = {"category": "video", "style": 1, **TV_VIDEO_STYLES[1], "brig
 
 DEFAULT_PRESETS = {
     # Mimics the TV's own Ambilight+Hue: its 10 edge zones, ~2.35x brightness gain, its gamma (which already deepens colours) and
-    # (optionally) its slow Hue transitions, as measured on one TV firmware.
-    "native": {"name": "Native", "source": "video", "dark_content": "low", "brightness": 100, "saturation": 1.0,
+    # (optionally, native_delay) its slow Hue transitions, as measured on one TV firmware. Off by default:
+    # at 100 % the lights trail the picture by up to about 2 s, which looks like a fault.
+    # Saturation 0.55: compared by eye, at 1.0 the Hue lights are more vivid than the LEDs behind the TV.
+    "native": {"name": "Native", "source": "video", "dark_content": "low", "brightness": 100, "saturation": 0.55,
                "smoothing_color": 160, "smoothing_brightness": 160, "spread": 0.7, "gain": 2.35, "curve": 1.0,
-               "min_brightness": 5, "zone_mode": "native", "native_delay": 100, "smoothing_mode": "native", "extra_lights": []},
+               "min_brightness": 5, "zone_mode": "native", "native_delay": 0, "smoothing_mode": "native", "extra_lights": []},
     "movie": {"name": "Movie", "source": "video", "dark_content": "low", "brightness": 70, "saturation": 1.0,
               "smoothing_color": 250, "smoothing_brightness": 450, "spread": 0.8, "gain": 2.0, "curve": 0.75,
               "min_brightness": 2, "extra_lights": []},

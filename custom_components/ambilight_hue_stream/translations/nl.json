@@ -63,6 +63,10 @@
           "tv_host": "IP-adres van de tv",
           "hue_host": "IP-adres van de Hue Bridge"
         }
+      },
+      "reconfigure_cert": {
+        "title": "Certificaat van de Hue Bridge",
+        "description": "De Hue Bridge toont nu een ander certificaat dan het certificaat dat bij de installatie is opgeslagen. Dat is normaal na een firmware-update of reset van de bridge, maar het kan ook betekenen dat iets in je netwerk zich voordoet als de bridge. Vertrouw het nieuwe certificaat alleen als je de wijziging verwachtte.\n\nVingerafdruk van het nieuwe certificaat (SHA-256, begin): {fingerprint}"
       }
     },
     "progress": {
@@ -70,7 +74,7 @@
     },
     "error": {
       "tv_unreachable": "De tv is niet bereikbaar of het koppelen kon niet starten.",
-      "bad_pin": "Koppelen mislukt (verkeerde of verlopen pincode). Ga terug en begin opnieuw.",
+      "bad_pin": "Koppelen mislukt (verkeerde of verlopen pincode). Voer de nieuwe pincode in die de tv nu toont.",
       "hue_unreachable": "De Hue Bridge is niet bereikbaar.",
       "link_button": "De linkknop is niet op tijd ingedrukt.",
       "no_tv": "Kies een tv uit de lijst of typ het IP-adres.",
@@ -79,7 +83,7 @@
       "bridge_not_found": "Op dit adres antwoordt geen compatibele Hue Bridge."
     },
     "abort": {
-      "already_configured": "Deze tv en entertainmentzone zijn al ingesteld.",
+      "already_configured": "Deze entertainmentzone is al ingesteld.",
       "no_areas": "De bridge heeft geen entertainmentzones. Maak er eerst een in de Hue-app.",
       "reauth_successful": "De koppeling is vernieuwd.",
       "reconfigure_successful": "De adressen zijn bijgewerkt."

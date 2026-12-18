@@ -24,6 +24,8 @@ _LOGGER = logging.getLogger(__name__)
 _RESTORE_LOCK = threading.Lock()
 RESTORE_FADE_S = 0.8
 RECONNECT_GIVEUP_S = 120  # how long to keep trying to get the Hue session back (a bridge restart takes about a minute)
+OPEN_ATTEMPTS = 3  # a lost packet or a busy bridge should not end a start
+OPEN_RETRY_S = 2
 FADE_IN_S = 0.8  # crossfade from the lights' own color to the streamed one when a session starts
 
 
@@ -53,9 +55,9 @@ def tone(rgb: list[float], s: dict) -> list[float]:
         if tv["category"] == "off":
             return [0.0, 0.0, 0.0]  # Ambilight is switched off on the TV
         hi *= tv["brightness_factor"]
-        lo = min(lo, hi)
         if tv["category"] == "color":
             return [c * hi for c in _WARM_WHITE]  # the TV does not expose its fixed color
+    lo = min(lo, hi)  # a minimum above the maximum would make bright scenes darker than dark ones
     lum = max(rgb)
     if lum < DARK_LEVEL:
         # "Ambilight on dark content" (same Off/Low/Medium/High as the TV): off, or a dim glow,
@@ -254,6 +256,8 @@ class Streamer:
         self._pos: dict[int, tuple[float, float]] = {}  # channel id -> (x, z), refreshed from the bridge
         self.on_auth_error: Callable[[str], None] | None = None  # called (from a thread) with "tv" or "hue"
         self.reconnecting = False  # the Hue session ended and is being set up again
+        self.established = False  # the current (or last) session got through to the bridge
+        self._area_open = False  # we asked the bridge to stream, so it has to be told to stop
         self.last_layer: tuple[float, dict] | None = None  # (time.monotonic, TV ring) of the latest read
         self._on_change = on_change
         self._lock = threading.Lock()
@@ -276,7 +280,8 @@ class Streamer:
             self.on_auth_error(which)
 
     def channels(self) -> list[dict]:
-        data = hue_http.check_auth(self._http().get(self._cfg_url, timeout=5)).json()["data"][0]
+        with self._http() as http:
+            data = hue_http.check_auth(http.get(self._cfg_url, timeout=5)).json()["data"][0]
         return [{"id": c["channel_id"], "x": c["position"]["x"], "z": c["position"]["z"]} for c in data["channels"]]
 
     def refresh_positions(self) -> list[dict]:
@@ -298,6 +303,7 @@ class Streamer:
                 return
             self._stop = stop = threading.Event()
             self.running, self.error, self.stats = True, None, {}
+            self.established = self._area_open = False
             self._thread = threading.Thread(target=self._run, args=(stop,), name="ambilight_hue_stream", daemon=True)
             self._thread.start()
         self._on_change()
@@ -314,8 +320,8 @@ class Streamer:
     def _snapshot_lights(self) -> dict[str, dict]:
         """Remember the on/brightness/color of the lights in the entertainment area (Hue does not restore them)."""
         snap: dict[str, dict] = {}
+        http = self._http()  # one connection: a TLS handshake per request is slow on the bridge
         try:
-            http = self._http()  # one connection: a TLS handshake per request is slow on the bridge
             area = hue_http.check_auth(http.get(self._cfg_url, timeout=5)).json()["data"][0]
             wanted = {ref["rid"] for ref in area.get("light_services", [])}
             lights = http.get(f"https://{self.cfg['hue_host']}/clip/v2/resource/light", timeout=5).json()["data"]
@@ -354,6 +360,8 @@ class Streamer:
             _LOGGER.warning("Could not snapshot the Hue lights, they will not be restored: %s", exc)
             self._orig = {}
             return {}
+        finally:
+            http.close()
         return snap
 
     def _restore_lights(self, snap: dict[str, dict]) -> None:
@@ -393,10 +401,12 @@ class Streamer:
             self.error = str(exc)
         finally:
             stop.set()  # also ends the TV reader and the bridge watcher after a failure
-            try:
-                self._http().put(self._cfg_url, json={"action": "stop"}, timeout=5)
-            except requests.RequestException:
-                pass
+            if self._area_open:  # not when the bridge refused us: that would end another app's session
+                try:
+                    with self._http() as http:
+                        http.put(self._cfg_url, json={"action": "stop"}, timeout=5)
+                except requests.RequestException:
+                    pass
             self.reconnecting = False
             self.running = False
             self.extra_out = []
@@ -429,29 +439,41 @@ class Streamer:
                         stop.wait(5)
                         continue
                     layer = resp.json()["layer1"]
-                except (requests.RequestException, ValueError, KeyError):
+                    took = (time.perf_counter() - t0) * 1000
+                    sample(layer)
+                except requests.RequestException:
+                    stop.wait(0.2)
+                    continue
+                except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
+                    # An odd answer must not end this thread: the stream would die 15 s later for no visible reason.
+                    _LOGGER.debug("unusable Ambilight answer from the TV: %r", exc)
                     stop.wait(0.2)
                     continue
                 self.last_layer = (time.monotonic(), layer)
-                reads.append((time.perf_counter() - t0) * 1000)
-                s_ = self.settings
-                sat = active_params(s_)["saturation"]
-                mode, spread, count = s_.get("zone_mode", "smooth"), s_["spread"], int(s_.get("zone_count", 3))
-                nz = s_.get("native_zones") or {}
-                hue_pos = [self._pos.get(c["id"], (c["x"], c["z"])) for c in chans]
-                hue_zones = [nz.get(str(c["id"])) for c in chans]
-                extra_pos = list(self.extra_positions)
-                extra_zones = [None] * len(extra_pos)
-                latest["hue"] = sampler.sample(layer, hue_pos, mode, spread, count, hue_zones, sat)
-                latest["extra"] = sampler_extra.sample(layer, extra_pos, mode, spread, count, extra_zones, sat)
-                latest["t"] = time.monotonic()
+                reads.append(took)
                 stop.wait(0.03)
+
+        def sample(layer: dict) -> None:
+            s_ = self.settings
+            sat = active_params(s_)["saturation"]
+            mode, spread, count = s_.get("zone_mode", "smooth"), s_["spread"], int(s_.get("zone_count", 3))
+            nz = s_.get("native_zones") or {}
+            hue_pos = [self._pos.get(c["id"], (c["x"], c["z"])) for c in chans]
+            hue_zones = [nz.get(str(c["id"])) for c in chans]
+            extra_pos = list(self.extra_positions)
+            extra_zones = [None] * len(extra_pos)
+            latest["hue"] = sampler.sample(layer, hue_pos, mode, spread, count, hue_zones, sat)
+            latest["extra"] = sampler_extra.sample(layer, extra_pos, mode, spread, count, extra_zones, sat)
+            latest["t"] = time.monotonic()
 
         threading.Thread(target=reader, name="ambilight_hue_stream_tv", daemon=True).start()
 
         def open_session() -> DTLSClient:
-            r = hue_http.check_auth(self._http().put(self._cfg_url, json={"action": "start"}, timeout=5))
+            self._area_open = True
+            with self._http() as http:
+                r = hue_http.check_auth(http.put(self._cfg_url, json={"action": "start"}, timeout=5))
             if r.status_code != 200:
+                self._area_open = False
                 raise RuntimeError(f"bridge refused to start the entertainment area: {r.status_code} {r.text}")
             new = DTLSClient(cfg["hue_host"], 2100, cfg["hue_appid"], bytes.fromhex(cfg["hue_clientkey"]))
             try:
@@ -461,7 +483,20 @@ class Streamer:
                 raise
             return new
 
-        client = open_session()
+        for attempt in range(1, OPEN_ATTEMPTS + 1):
+            if stop.is_set():
+                return
+            try:
+                client = open_session()
+                break
+            except HueAuthError:
+                raise
+            except Exception as exc:  # noqa: BLE001 - network trouble, or the bridge is busy
+                if attempt == OPEN_ATTEMPTS or hue_http.is_cert_mismatch(exc):
+                    raise
+                _LOGGER.debug("could not open the Hue session (attempt %d): %s", attempt, exc)
+                stop.wait(OPEN_RETRY_S)
+        self.established = True
         lost = threading.Event()  # set when the bridge no longer reports the area as streaming
 
         def reopen() -> DTLSClient | None:
@@ -486,20 +521,20 @@ class Streamer:
                 self._on_change()
 
         def watch_bridge() -> None:
-            http = self._http()
             bad = down = 0
-            while not stop.wait(5):
-                try:
-                    status = http.get(self._cfg_url, timeout=2).json()["data"][0].get("status")
-                except (requests.RequestException, ValueError, KeyError, IndexError):
-                    down += 1
-                    if down >= 4:  # unreachable for 20 s: the session has timed out on the bridge's side
+            with self._http() as http:
+                while not stop.wait(5):
+                    try:
+                        status = http.get(self._cfg_url, timeout=2).json()["data"][0].get("status")
+                    except (requests.RequestException, ValueError, KeyError, IndexError):
+                        down += 1
+                        if down >= 4:  # unreachable for 20 s: the session has timed out on the bridge's side
+                            lost.set()
+                        continue
+                    down = 0
+                    bad = bad + 1 if status != "active" else 0
+                    if bad >= 2:
                         lost.set()
-                    continue
-                down = 0
-                bad = bad + 1 if status != "active" else 0
-                if bad >= 2:
-                    lost.set()
 
         threading.Thread(target=watch_bridge, name="ambilight_hue_stream_watch", daemon=True).start()
         _LOGGER.info("Ambilight TV + Hue Sync started (%d channels)", len(chans))

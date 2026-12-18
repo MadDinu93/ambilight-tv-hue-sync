@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -14,7 +16,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import callback
 from homeassistant.helpers.selector import SelectOptionDict, SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
-from . import api, async_serve_frontend, discovery, hue_http
+from . import api, discovery, hue_http
 from .const import (
     AUTO_HDMI,
     AUTO_OFF,
@@ -33,7 +35,6 @@ from .const import (
     OPT_AUTO,
     OPT_PRESET_PREFIX,
     SOURCE_KEYS,
-    STATIC_URL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -51,8 +52,18 @@ LINK_MAX_FAILURES = 3  # requests in a row that got no answer
 NO_PRESET = "none"
 
 
+def _button_picture() -> str:
+    """The "press the button" picture as markdown. Embedded, so that showing it does not depend on another request."""
+    try:
+        svg = (Path(__file__).parent / "frontend" / "press-button.svg").read_bytes()
+    except OSError:
+        return ""  # the text alone is enough
+    return f"![](data:image/svg+xml;base64,{base64.b64encode(svg).decode()})"
+
+
 class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+    MINOR_VERSION = 2
 
     @staticmethod
     @callback
@@ -65,9 +76,11 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
         self._areas: dict[str, str] = {}
         self._found: dict[str, list[dict]] | None = None  # autodiscovered devices, filled on first display
         self._last: dict[str, Any] = {}  # what the user entered last, to refill the form after an error
+        self._updates: dict[str, Any] = {}  # new addresses waiting for the certificate to be trusted
         self._link_task: asyncio.Task | None = None  # waits for the bridge's link button
         self._link_data: dict[str, Any] = {}  # the key and certificate it got
         self._link_error: str | None = None
+        self._picture = ""
         self._link_step = "hue_link"  # the step to go back to for another try
 
     async def _discover(self) -> None:
@@ -142,7 +155,7 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
 
     async def async_step_tv_pin(self, user_input=None) -> ConfigFlowResult:
         errors = {}
-        if user_input is not None:
+        if user_input is not None and self._pairing:
             try:
                 user, password = await self.hass.async_add_executor_job(
                     api.tv_pair_grant, self._data[CONF_TV_HOST], self._pairing, user_input["pin"].strip()
@@ -150,9 +163,16 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
             except (api.ApiError, requests.RequestException) as exc:
                 _LOGGER.warning("TV pairing grant failed: %s", exc)
                 errors["base"] = "bad_pin"
+                self._pairing = None  # the PIN is used up: the TV shows a new one
             else:
                 self._data[CONF_TV_USER], self._data[CONF_TV_PASS] = user, password
                 return await self.async_step_hue_link()
+        if self._pairing is None:
+            try:
+                self._pairing = await self.hass.async_add_executor_job(api.tv_pair_request, self._data[CONF_TV_HOST])
+            except (api.ApiError, requests.RequestException) as exc:
+                _LOGGER.warning("TV pairing request failed: %s", exc)
+                errors["base"] = "tv_unreachable"
         return self.async_show_form(step_id="tv_pin", data_schema=vol.Schema({vol.Required("pin"): str}), errors=errors)
 
     async def _wait_for_button(self, host: str) -> str | None:
@@ -192,13 +212,16 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
     async def _link_progress(self, step_id: str, next_step_id: str) -> ConfigFlowResult:
         """Show "press the button" and go on to `next_step_id` by itself once it was pressed."""
         if self._link_task is None:
-            await async_serve_frontend(self.hass)
-            self._link_task = self.hass.async_create_task(self._wait_for_button(self._data[CONF_HUE_HOST]))
+            self._picture = await self.hass.async_add_executor_job(_button_picture)
+            # in the background, so that it does not hold up a shutdown of Home Assistant
+            self._link_task = self.hass.async_create_background_task(
+                self._wait_for_button(self._data[CONF_HUE_HOST]), f"{DOMAIN}_link_button"
+            )
         if not self._link_task.done():
             return self.async_show_progress(
                 step_id=step_id,
                 progress_action="press_button",
-                description_placeholders={"image": f"![]({STATIC_URL}/press-button.svg)"},
+                description_placeholders={"image": self._picture},
                 progress_task=self._link_task,
             )
         self._link_error = self._link_task.result()
@@ -221,14 +244,20 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
         )
 
     async def async_step_area(self, user_input=None) -> ConfigFlowResult:
-        if user_input is not None:
+        # Without an area: the first visit (which may still carry the input of an earlier step), or another try after
+        # the areas could not be read.
+        if user_input and CONF_ENT_ID in user_input:
             self._data[CONF_ENT_ID] = user_input[CONF_ENT_ID]
-            await self.async_set_unique_id(f"{self._data[CONF_TV_HOST]}_{user_input[CONF_ENT_ID]}")
+            await self.async_set_unique_id(user_input[CONF_ENT_ID])
             self._abort_if_unique_id_configured()
             return self.async_create_entry(title=f"Ambilight TV + Hue Sync: {self._areas[user_input[CONF_ENT_ID]]}", data=self._data)
-        self._areas = await self.hass.async_add_executor_job(
-            api.hue_entertainment_areas, self._data[CONF_HUE_HOST], self._data[CONF_HUE_USER], self._data.get(CONF_HUE_CERT)
-        )
+        try:
+            self._areas = await self.hass.async_add_executor_job(
+                api.hue_entertainment_areas, self._data[CONF_HUE_HOST], self._data[CONF_HUE_USER], self._data.get(CONF_HUE_CERT)
+            )
+        except (api.ApiError, requests.RequestException) as exc:  # keep the pairings made so far
+            _LOGGER.warning("Could not read the entertainment areas: %s", exc)
+            return self.async_show_form(step_id="area", data_schema=vol.Schema({}), errors={"base": "hue_unreachable"})
         if not self._areas:
             return self.async_abort(reason="no_areas")
         return self.async_show_form(
@@ -293,10 +322,15 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
             )
         if user_input is not None:
             return self.async_update_reload_and_abort(self._reauth_entry, data_updates={CONF_HUE_CERT: fingerprint})
-        shown = ":".join(fingerprint[i : i + 2] for i in range(0, 32, 2)).upper() + "..."
         return self.async_show_form(
-            step_id="reauth_cert", data_schema=vol.Schema({}), description_placeholders={"fingerprint": shown}
+            step_id="reauth_cert",
+            data_schema=vol.Schema({}),
+            description_placeholders={"fingerprint": self._shown(fingerprint)},
         )
+
+    @staticmethod
+    def _shown(fingerprint: str) -> str:
+        return ":".join(fingerprint[i : i + 2] for i in range(0, 32, 2)).upper() + "..."
 
     # ---- the TV or the bridge got another IP address ----------------------------
     async def async_step_reconfigure(self, user_input=None) -> ConfigFlowResult:
@@ -312,14 +346,16 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
             elif not bridge_info or not bridge_info["compatible"]:
                 errors["base"] = "bridge_not_found"
             elif hue != entry.data[CONF_HUE_HOST]:
-                try:  # another address: the certificate is read again
+                try:  # the same bridge shows the same certificate at its new address
                     updates[CONF_HUE_CERT] = await self.hass.async_add_executor_job(hue_http.fetch_fingerprint, hue)
                 except OSError:
                     errors["base"] = "bridge_not_found"
+                else:
+                    if entry.data.get(CONF_HUE_CERT) not in (None, updates[CONF_HUE_CERT]):
+                        self._updates = updates
+                        return await self.async_step_reconfigure_cert()
             if not errors:
-                return self.async_update_reload_and_abort(
-                    entry, unique_id=f"{tv}_{entry.data[CONF_ENT_ID]}", data_updates=updates
-                )
+                return self.async_update_reload_and_abort(entry, data_updates=updates)
         return self.async_show_form(
             step_id="reconfigure",
             data_schema=vol.Schema(
@@ -329,6 +365,16 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
                 }
             ),
             errors=errors,
+        )
+
+    async def async_step_reconfigure_cert(self, user_input=None) -> ConfigFlowResult:
+        """The new address shows another certificate than the saved one: only go on if the user trusts it."""
+        if user_input is not None:
+            return self.async_update_reload_and_abort(self._get_reconfigure_entry(), data_updates=self._updates)
+        return self.async_show_form(
+            step_id="reconfigure_cert",
+            data_schema=vol.Schema({}),
+            description_placeholders={"fingerprint": self._shown(self._updates[CONF_HUE_CERT])},
         )
 
 

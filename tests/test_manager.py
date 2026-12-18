@@ -1,0 +1,256 @@
+"""Presets, non-Hue lights, automatic start and the panel's subscription, inside a real Home Assistant core."""
+
+import asyncio
+import types
+from unittest.mock import Mock, patch
+
+import pytest
+import requests
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
+from homeassistant.core import callback
+from pytest_homeassistant_custom_component.common import async_mock_service
+
+from custom_components.ambilight_hue_stream import websocket
+from custom_components.ambilight_hue_stream.diagnostics import async_get_config_entry_diagnostics
+
+from .conftest import PKG, make_entry, until
+from .test_logic import ring
+
+LIGHT = {"entity_id": "light.lamp", "update_hz": 10}
+
+
+@pytest.fixture
+def services(hass):
+    """Records every scene and light call, in order."""
+    log = []
+
+    @callback
+    def record(call):
+        log.append((call.service, dict(call.data)))
+
+    for domain, name in (("scene", "create"), ("scene", "turn_on"), ("light", "turn_on"), ("light", "turn_off")):
+        hass.services.async_register(domain, name, record)
+    hass.states.async_set("light.lamp", "on", {"supported_color_modes": ["rgb"]})
+    hass.states.async_set("light.plug", "on", {"supported_color_modes": ["onoff"]})
+    with patch(f"{PKG}.manager.RESTORE_FADE_S", 0.1):
+        yield log
+
+
+async def running(hass, light=LIGHT, **kwargs):
+    entry = make_entry(hass, **kwargs)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    mgr.save_preset("game", {**mgr.presets["game"], "extra_lights": [light]})
+    await hass.async_block_till_done()
+    await mgr.async_start()
+    mgr.streamer.extra_out = [[0.5, 0.4, 0.3]]
+    return mgr
+
+
+def scenes(log):
+    return [data.get("scene_id") or data["entity_id"] for _, data in log if "scene" in str(data)]
+
+
+async def test_slider_does_not_touch_the_lights_state(hass, integration, services):
+    mgr = await running(hass)
+    await until(lambda: any(s == "turn_on" and "brightness" in d for s, d in services))
+    services.clear()
+    mgr.save_preset("game", {**mgr.presets["game"], "brightness": 60})
+    await hass.async_block_till_done()
+    await asyncio.sleep(0.2)
+    assert scenes(services) == []
+    assert mgr.settings["brightness"] == 60
+
+
+async def test_changed_lights_are_restored_before_a_new_snapshot(hass, integration, services):
+    mgr = await running(hass)
+    await until(lambda: mgr._snapshot)
+    services.clear()
+    began = hass.loop.time()
+    mgr.save_preset("game", {**mgr.presets["game"], "extra_lights": [{**LIGHT, "x": -1}]})
+    await until(lambda: len(scenes(services)) == 2)
+    assert [s for s, d in services if "scene" in str(d)] == ["turn_on", "create"]
+    assert hass.loop.time() - began >= 0.4  # the restore has finished fading
+
+
+async def test_each_entry_has_its_own_snapshot(hass, integration, services):
+    await running(hass, area="area-1")
+    await running(hass, area="area-2")
+    await until(lambda: len(scenes(services)) == 2)
+    assert len(set(scenes(services))) == 2
+
+
+async def test_lights_are_restored_when_home_assistant_stops(hass, integration, services):
+    mgr = await running(hass)
+    await until(lambda: mgr._snapshot)
+    services.clear()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert not mgr.streamer.running
+    assert [s for s, d in services if "scene" in str(d)] == ["turn_on"]
+
+
+async def test_on_off_light_does_not_chatter(hass, integration, services):
+    mgr = await running(hass, {**LIGHT, "entity_id": "light.plug", "smoothing": "fast"})
+    for i in range(12):  # a flickering scene
+        mgr.streamer.extra_out = [[float(i % 2)] * 3]
+        await asyncio.sleep(0.1)
+    assert len([1 for _, d in services if d.get("entity_id") == "light.plug"]) == 1
+
+
+async def test_failing_light_is_quiet(hass, integration, services, caplog):
+    mgr = await running(hass, {**LIGHT, "separate": "on"})
+
+    async def fail(call):
+        raise RuntimeError("offline")
+
+    hass.services.async_register("light", "turn_on", fail)
+    await mgr._send_in_order("light.lamp", [{"brightness": 10}])
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]
+
+
+async def test_imported_preset_gets_its_own_name(hass, integration):
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    (pid,) = mgr.import_presets([mgr.presets["movie"]])["added"]
+    name = mgr.presets[pid]["name"]
+    assert name == "Movie (2)" and mgr.find_by_name(name) == pid
+    mgr.save_preset(pid, mgr.presets[pid])  # saving it again does not count itself
+    assert mgr.presets[pid]["name"] == name
+
+
+# ---------------------------------------------------------------- automatic start and stop
+async def test_failed_automatic_start_is_tried_again(hass, integration):
+    entry = make_entry(hass, options={"auto_mode": "tv_on"})
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    starts = []
+
+    def start(self):
+        starts.append(1)
+        self.established = len(starts) == 3
+        self.running, self.error = self.established, None if self.established else "no route"
+        self._on_change()
+
+    with patch(f"{PKG}.manager.Streamer.start", start), patch(f"{PKG}.manager.AUTO_RETRY_S", (0.01,)):
+        mgr.tv_online = True
+        mgr._evaluate_auto()
+        await until(lambda: mgr.streamer.running)
+        assert len(starts) == 3
+
+
+async def test_stop_by_hand_cancels_the_retry(hass, integration):
+    entry = make_entry(hass, options={"auto_mode": "tv_on"})
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    mgr._auto_prev, mgr.streamer.error = True, "no route"
+    mgr._plan_auto_retry()
+    assert mgr._auto_retry
+    await mgr.async_stop()
+    assert mgr._auto_retry is None
+
+
+async def test_stops_when_the_tv_goes_to_standby_but_keeps_answering(hass, integration):
+    entry = make_entry(hass, options={"auto_mode": "tv_on"})
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    state = {"powerstate": "On"}
+
+    def get(self, url, **_):
+        body = dict(state) if url.endswith("powerstate") else {"layer1": ring()}
+        return Mock(ok=True, status_code=200, json=Mock(return_value=body))
+
+    real_sleep = asyncio.sleep
+    fast = types.SimpleNamespace(**vars(asyncio))
+    fast.sleep = lambda seconds: real_sleep(seconds / 500)
+    with (
+        patch.object(requests.Session, "get", get),
+        patch(f"{PKG}.manager.Streamer.fresh_layer", lambda self: ring() if self.running else None),
+        patch(f"{PKG}.manager.POWER_CHECK_S", 0),
+        patch(f"{PKG}.manager.asyncio", fast),
+    ):
+        task = hass.async_create_background_task(mgr._color_loop(), "test")
+        await until(lambda: mgr.streamer.running)
+        assert mgr.tv_color == (10, 20, 30)
+        state["powerstate"] = "Standby"
+        await until(lambda: not mgr.streamer.running)
+        assert not mgr.tv_online
+        task.cancel()
+
+
+# ---------------------------------------------------------------- panel, diagnostics, entities
+async def test_panel_follows_a_reloaded_entry(hass, integration):
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    old = entry.runtime_data
+    connection = Mock(subscriptions={})
+    websocket.ws_subscribe(hass, connection, {"id": 1, "type": "x"})
+    assert old.viewers == 1
+
+    await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    new = entry.runtime_data
+    assert new is not old and new.viewers == 1
+    connection.send_message.reset_mock()
+    new.set_tunable("game", "brightness", 42)
+    event = connection.send_message.call_args[0][0]["event"]
+    assert event["presets"]["game"]["brightness"] == 42
+
+    connection.subscriptions[1]()
+    assert new.viewers == 0
+
+
+async def test_color_updates_do_not_reach_the_panel(hass, integration):
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    mgr = entry.runtime_data
+    seen = []
+    from homeassistant.helpers.dispatcher import async_dispatcher_connect, async_dispatcher_send
+
+    async_dispatcher_connect(hass, mgr.signal, lambda: seen.append(1))
+    mgr.tv_color = (1, 2, 3)
+    async_dispatcher_send(hass, mgr.color_signal)
+    await hass.async_block_till_done()
+    assert not seen
+    assert [s.state for s in hass.states.async_all("sensor") if s.state == "#010203"]
+
+
+async def test_diagnostics_hide_addresses(hass, integration):
+    entry = make_entry(hass)
+    hass.config_entries.async_update_entry(entry, unique_id="192.0.2.10_area-1")
+    await hass.config_entries.async_setup(entry.entry_id)
+    entry.runtime_data.streamer.error = "HTTPSConnectionPool(host='192.0.2.20')"
+    text = str(await async_get_config_entry_diagnostics(hass, entry))
+    for secret in ("192.0.2", "area-1", "tvuser", "tvpass", "hueuser"):
+        assert secret not in text
+
+
+async def test_presets_survive_a_restart(hass, integration, hass_storage):
+    entry = make_entry(hass)
+    hass_storage[f"ambilight_hue_stream.{entry.entry_id}"] = {
+        "version": 1,
+        "key": "x",
+        "data": {"active": "b", "defaults_version": 3, "presets": {"a": {"name": "Same"}, "b": {"name": "Same"}}},
+    }
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    assert mgr.active == "b"
+    assert [p["name"] for p in mgr.presets.values()] == ["Same", "Same (2)"]
+
+
+async def test_rate_test_listens_in_the_event_loop(hass):
+    from custom_components.ambilight_hue_stream import ratetest
+
+    hass.states.async_set("light.lamp", "on")
+
+    @callback
+    def answer(call):
+        hass.states.async_set("light.lamp", "on", {"brightness": call.data["brightness"]}, force_update=True)
+
+    hass.services.async_register("light", "turn_on", answer)
+    async_mock_service(hass, "light", "turn_off")
+    with patch.object(ratetest, "STEP_S", 0.5), patch.object(ratetest, "SETTLE_S", 0):
+        step = await ratetest._step(hass, "light.lamp", {}, lambda c, rgb: ((), "turn_on", {"brightness": round(rgb[0] * 255)}), 10)
+    assert step["ok"] and step["echoed_pct"] == 100

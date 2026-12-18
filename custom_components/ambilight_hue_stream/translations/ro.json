@@ -63,6 +63,10 @@
           "tv_host": "Adresa IP a televizorului",
           "hue_host": "Adresa IP a bridge-ului Hue"
         }
+      },
+      "reconfigure_cert": {
+        "title": "Certificatul bridge-ului Hue",
+        "description": "Bridge-ul Hue prezintă acum alt certificat decât cel salvat la configurarea integrării. Este normal după o actualizare de firmware sau o resetare a bridge-ului, dar poate însemna și că altceva din rețeaua ta se dă drept bridge. Acceptă noul certificat doar dacă te așteptai la schimbare.\n\nAmprenta noului certificat (SHA-256, început): {fingerprint}"
       }
     },
     "progress": {
@@ -70,7 +74,7 @@
     },
     "error": {
       "tv_unreachable": "Televizorul nu a putut fi contactat sau asocierea nu a putut începe.",
-      "bad_pin": "Asocierea a eșuat (PIN greșit sau expirat). Revino și începe din nou.",
+      "bad_pin": "Asocierea a eșuat (PIN greșit sau expirat). Introdu noul PIN afișat acum pe televizor.",
       "hue_unreachable": "Bridge-ul Hue nu a putut fi contactat.",
       "link_button": "Butonul bridge-ului nu a fost apăsat la timp.",
       "no_tv": "Alege un televizor din listă sau scrie adresa lui IP.",
@@ -79,7 +83,7 @@
       "bridge_not_found": "Niciun bridge Hue compatibil nu răspunde la această adresă."
     },
     "abort": {
-      "already_configured": "Acest televizor și această zonă de divertisment sunt deja configurate.",
+      "already_configured": "Această zonă de divertisment este deja configurată.",
       "no_areas": "Bridge-ul nu are zone de divertisment. Creează mai întâi una în aplicația Hue.",
       "reauth_successful": "Asocierea a fost reînnoită.",
       "reconfigure_successful": "Adresele au fost actualizate."

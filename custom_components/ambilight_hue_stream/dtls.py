@@ -88,7 +88,7 @@ class DTLSClient:
             except TimeoutError:
                 resend()
                 continue
-            while data:
+            while len(data) >= 13:
                 ctype, length = data[0], struct.unpack(">H", data[11:13])[0]
                 payload, data = data[13 : 13 + length], data[13 + length :]
                 if ctype == CT_ALERT:
@@ -127,6 +127,8 @@ class DTLSClient:
             send_ch2 = lambda: self.sock.send(self._record(CT_HANDSHAKE, ch2))  # noqa: E731
             send_ch2()
             got = self._recv_handshakes({HT_SERVER_HELLO_DONE}, send_ch2)
+        if HT_SERVER_HELLO not in got:
+            raise DTLSError("the bridge's ServerHello was lost")
         sh = got[HT_SERVER_HELLO]
         if sh[35 + sh[34] : 37 + sh[34]] != SUITE:
             raise DTLSError("bridge picked another cipher suite")
@@ -168,7 +170,7 @@ class DTLSClient:
                 raise DTLSError(f"alert from bridge: {data[13:].hex()}")
             # Server Finished arrives in epoch 1 as an encrypted handshake record.
             pos = 0
-            while pos < len(data):
+            while pos + 13 <= len(data):
                 ctype, epoch = data[pos], struct.unpack(">H", data[pos + 3 : pos + 5])[0]
                 length = struct.unpack(">H", data[pos + 11 : pos + 13])[0]
                 if ctype == CT_HANDSHAKE and epoch == 1:

@@ -63,6 +63,10 @@
           "tv_host": "Adresse IP du téléviseur",
           "hue_host": "Adresse IP du pont Hue"
         }
+      },
+      "reconfigure_cert": {
+        "title": "Certificat du pont Hue",
+        "description": "Le pont Hue présente maintenant un autre certificat que celui enregistré lors de la configuration. C'est normal après une mise à jour du micrologiciel ou une réinitialisation du pont, mais cela peut aussi signifier que quelque chose sur votre réseau se fait passer pour le pont. N'acceptez le nouveau certificat que si vous vous attendiez à ce changement.\n\nEmpreinte du nouveau certificat (SHA-256, début) : {fingerprint}"
       }
     },
     "progress": {
@@ -70,7 +74,7 @@
     },
     "error": {
       "tv_unreachable": "Impossible de joindre le téléviseur ou de lancer l'association.",
-      "bad_pin": "Échec de l'association (PIN erroné ou expiré). Revenez en arrière et recommencez.",
+      "bad_pin": "Échec de l'association (PIN erroné ou expiré). Saisissez le nouveau PIN affiché maintenant sur le téléviseur.",
       "hue_unreachable": "Impossible de joindre le pont Hue.",
       "link_button": "Le bouton du pont n'a pas été pressé à temps.",
       "no_tv": "Choisissez un téléviseur dans la liste ou saisissez son adresse IP.",
@@ -79,7 +83,7 @@
       "bridge_not_found": "Aucun pont Hue compatible ne répond à cette adresse."
     },
     "abort": {
-      "already_configured": "Ce téléviseur et cette zone de divertissement sont déjà configurés.",
+      "already_configured": "Cette zone de divertissement est déjà configurée.",
       "no_areas": "Le pont n'a aucune zone de divertissement. Créez-en une d'abord dans l'application Hue.",
       "reauth_successful": "L'association a été renouvelée.",
       "reconfigure_successful": "Les adresses ont été mises à jour."

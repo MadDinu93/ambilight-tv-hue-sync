@@ -8,6 +8,21 @@ on:
   workflow_dispatch:
 
 jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+      - run: pip install -r requirements_test.txt
+      - run: pytest
+      - run: node --test tests/panel.test.mjs
+
   hassfest:
     name: Hassfest
     runs-on: ubuntu-latest

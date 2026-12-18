@@ -16,7 +16,7 @@ import math
 import time
 from collections.abc import Callable
 
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -83,6 +83,7 @@ async def run(
 async def _step(hass: HomeAssistant, entity_id: str, caps: dict, command: Callable, rate: float) -> dict:
     changes: list[float] = []
 
+    @callback  # in the event loop: from the thread pool the times would be late and out of order
     def on_change(event) -> None:
         if event.data.get("entity_id") == entity_id and event.data.get("new_state"):
             changes.append(time.monotonic())

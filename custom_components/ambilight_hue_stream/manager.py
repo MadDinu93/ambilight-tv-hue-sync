@@ -18,6 +18,7 @@ from homeassistant.helpers.storage import Store
 from .const import (
     AUTO_HDMI,
     AUTO_OFF,
+    AUTO_RETRY_S,
     CHANNEL_REFRESH_S,
     DARK_CONTENT_LEVELS,
     DEFAULT_ACTIVE,
@@ -30,9 +31,13 @@ from .const import (
     EXTRA_SMOOTHING,
     MESH_MAX_HZ,
     MESH_PLATFORMS,
+    ONOFF_MIN_S,
+    ONOFF_OFF,
+    ONOFF_ON,
     ZIGBEE_PLATFORMS,
     OPT_AUTO,
     OPT_PRESET_PREFIX,
+    POWER_CHECK_S,
     SMOOTHING_MODES,
     SOURCE_KEYS,
     SOURCES,
@@ -54,7 +59,7 @@ from .const import (
 _ADDED_IN = {"tv_style": 2, "native": 3}
 from . import hue_http, nettest, ratetest
 from .hue_http import HueAuthError
-from .streamer import Streamer
+from .streamer import RESTORE_FADE_S, Streamer
 
 _LOGGER = logging.getLogger(__name__)
 STORE_VERSION = 1
@@ -92,16 +97,19 @@ def light_caps(state, white_only: bool = False) -> dict:
     }
 
 
-def extra_command(caps: dict, rgb: list[float], effect: bool = False) -> tuple[tuple, str, dict]:
+def extra_command(
+    caps: dict, rgb: list[float], effect: bool = False, was_on: bool = False
+) -> tuple[tuple, str, dict]:
     """(change key, light service, service data) that shows `rgb` (0..1, brightness applied) on such a light.
 
     The key only changes when the eye would notice, so that the lights are not sent a command for every frame.
+    `was_on`: whether a plain on/off light is on now (it switches off at a lower level than it switches on).
     """
     level = max(rgb)
     bri = round(level * 255)
     kind = caps["kind"]
     if kind == "onoff":
-        on = bri >= 40
+        on = bri >= (ONOFF_OFF if was_on else ONOFF_ON)
         return (on,), "turn_on" if on else "turn_off", {}
     if kind == "color":
         color = tuple(round(v / level * 255) for v in rgb) if level > 1e-3 else (255, 255, 255)
@@ -230,7 +238,7 @@ def _clean_preset(raw: dict, name_fallback: str) -> dict:
             dark = "off"
         else:
             dark = "low" if floor <= 3 else "medium" if floor <= 6 else "high"
-    elif dark not in DARK_CONTENT_LEVELS:
+    elif not isinstance(dark, str) or dark not in DARK_CONTENT_LEVELS:
         dark = base["dark_content"]
     out["dark_content"] = dark
     lights = []
@@ -265,11 +273,24 @@ def _clean_preset(raw: dict, name_fallback: str) -> dict:
     return out
 
 
+def unique_name(name: str, taken: list[str]) -> str:
+    """`name`, or `name (2)` and so on: presets are picked by name in the select entity and in actions."""
+    used = {t.lower() for t in taken}
+    out, n = name, 2
+    while out.lower() in used:
+        suffix = f" ({n})"
+        out, n = name[: 40 - len(suffix)] + suffix, n + 1
+    return out
+
+
 class Manager:
     def __init__(self, hass: HomeAssistant, entry, signal: str):
         self.hass = hass
         self.entry = entry
         self.signal = signal
+        self.color_signal = f"{signal}_color"  # its own signal: it changes every second, the rest hardly ever
+        self.viewers = 0  # open panels
+        self._restore_scene = f"{DOMAIN}_restore_{entry.entry_id}".lower()  # one per entry: they run side by side
         self._store = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}")
         self.presets: dict[str, dict] = {}
         self.active = DEFAULT_ACTIVE
@@ -279,6 +300,8 @@ class Manager:
         self.adb = None
         self.hue_channels: list[dict] = []
         self._extra_task: asyncio.Task | None = None
+        self._extra_driven: list[dict] = []  # the lights the running driver was started with
+        self._restored_at = -1e9  # when the lights last started fading back to their own state
         self._snapshot = False
         # A restore and the next snapshot must not interleave: starting right after a preset change
         # would let the pending restore use up the new snapshot, leaving nothing to restore on stop.
@@ -290,6 +313,9 @@ class Manager:
         self.tv_online = False  # the TV answers (and is not in standby)
         self._tv_misses = 0
         self._auto_prev: bool | None = None  # what the auto start / stop saw last, to act only on changes
+        self._auto_retry: asyncio.TimerHandle | None = None
+        self._auto_failures = 0
+        self._closing = False
         self._auth_reported = False
         self._nettest_lock = asyncio.Lock()
         self.streamer.on_auth_error = self._auth_failed_threadsafe
@@ -302,7 +328,11 @@ class Manager:
         for pid, version in _ADDED_IN.items():
             if seen < version and pid not in presets:
                 presets[pid] = copy.deepcopy(DEFAULT_PRESETS[pid])
-        self.presets = {pid: _clean_preset(p, pid) for pid, p in presets.items()}
+        self.presets = {}
+        for pid, p in presets.items():
+            clean = _clean_preset(p, pid)
+            clean["name"] = unique_name(clean["name"], [x["name"] for x in self.presets.values()])
+            self.presets[pid] = clean
         if "native" in self.presets:  # Native is listed first (also for stores saved before that)
             self.presets = {"native": self.presets["native"], **{k: v for k, v in self.presets.items() if k != "native"}}
         if seen < DEFAULTS_VERSION or any("dark_mode" in p for p in presets.values()):
@@ -346,6 +376,8 @@ class Manager:
                 self._start_extra()
             else:
                 self.hass.async_create_task(self._stop_extra())
+        if not running:
+            self._plan_auto_retry()
         self.notify()
 
     def status(self) -> dict:
@@ -384,7 +416,9 @@ class Manager:
             preset_id, n = base, 2
             while preset_id in self.presets:
                 preset_id, n = f"{base}_{n}", n + 1
-        self.presets[preset_id] = _clean_preset(preset, preset_id)
+        clean = _clean_preset(preset, preset_id)
+        clean["name"] = unique_name(clean["name"], [p["name"] for pid, p in self.presets.items() if pid != preset_id])
+        self.presets[preset_id] = clean
         if preset_id == self.active:
             self._apply_active()
             self._restart_extra()
@@ -476,6 +510,7 @@ class Manager:
     @callback
     def options_changed(self) -> None:
         """The options (auto start, input presets) were saved: apply them now."""
+        self._cancel_auto_retry()
         self._auto_prev = None
         self._evaluate_auto()
         self.notify()
@@ -483,8 +518,11 @@ class Manager:
     @callback
     def _evaluate_auto(self) -> None:
         mode = self.entry.options.get(OPT_AUTO, AUTO_OFF)
+        if self._closing:
+            return
         if mode == AUTO_OFF:
             self._auto_prev = None
+            self._cancel_auto_retry()
             return
         wanted = self.tv_online
         if mode == AUTO_HDMI and wanted:
@@ -498,13 +536,47 @@ class Manager:
         if wanted == self._auto_prev:
             return
         self._auto_prev = wanted  # only changes act, so a stop by hand is not undone while the TV stays as it is
+        self._cancel_auto_retry()
         if wanted and not self.streamer.running:
             self.hass.async_create_task(self.async_start())
         elif not wanted and self.streamer.running:
             self.hass.async_create_task(self.async_stop())
 
+    @callback
+    def _cancel_auto_retry(self) -> None:
+        self._auto_failures = 0
+        if self._auto_retry:
+            self._auto_retry.cancel()
+            self._auto_retry = None
+
+    @callback
+    def _plan_auto_retry(self) -> None:
+        """An automatic start never got through to the bridge (e.g. it was still booting): try again later.
+
+        Not when the sync had been running (another app may have taken the lights) or was stopped by hand.
+        """
+        s = self.streamer
+        if s.established:
+            self._auto_failures = 0
+            return
+        if self._closing or self._auto_retry or not self._auto_prev or not s.error or self._auth_reported:
+            return
+        delay = AUTO_RETRY_S[min(self._auto_failures, len(AUTO_RETRY_S) - 1)]
+        self._auto_failures += 1
+        self._auto_retry = self.hass.loop.call_later(delay, self._run_auto_retry)
+
+    @callback
+    def _run_auto_retry(self) -> None:
+        self._auto_retry = None
+        if self._auto_prev and not self._closing and not self.streamer.running:
+            self.hass.async_create_task(self._start_stream())
+
     # ---- run -----------------------------------------------------------
     async def async_start(self) -> None:
+        self._cancel_auto_retry()
+        await self._start_stream()
+
+    async def _start_stream(self) -> None:
         await self.hass.async_add_executor_job(self.streamer.start)
 
     async def async_detect_rate(self, entity_id: str) -> dict:
@@ -552,7 +624,14 @@ class Manager:
             return await nettest.run(self.hass, d["tv_host"], d["tv_user"], d["tv_pass"], d["hue_host"], count)
 
     async def async_stop(self) -> None:
+        self._cancel_auto_retry()
         await self.hass.async_add_executor_job(self.streamer.stop, True)
+
+    async def async_shutdown(self) -> None:
+        """Home Assistant stops, or the entry is unloaded: stop for good and put all lights back."""
+        self._closing = True
+        await self.async_stop()
+        await self._stop_extra()
 
     async def async_refresh_channels(self) -> None:
         try:
@@ -573,7 +652,8 @@ class Manager:
     async def _channel_refresh_loop(self) -> None:
         while True:
             await asyncio.sleep(CHANNEL_REFRESH_S)
-            await self.async_refresh_channels()
+            if self.streamer.running or self.viewers:  # nobody needs the positions otherwise
+                await self.async_refresh_channels()
 
     # ---- TV Ambilight style (read from the TV settings menu) -----------
     async def _tv_style_loop(self) -> None:
@@ -630,10 +710,13 @@ class Manager:
 
     @staticmethod
     def _average_color(layer: dict) -> tuple[int, int, int] | None:
-        px = [c for side in layer.values() for c in side.values()]
-        if not px:
+        try:
+            px = [c for side in layer.values() for c in (side or {}).values()]
+            if not px:
+                return None
+            return tuple(round(sum(c[k] for c in px) / len(px)) for k in ("r", "g", "b"))
+        except (AttributeError, KeyError, TypeError):  # an odd answer from the TV must not end the loop that asks
             return None
-        return tuple(round(sum(c[k] for c in px) / len(px)) for k in ("r", "g", "b"))
 
     async def _color_loop(self) -> None:
         import requests
@@ -644,19 +727,19 @@ class Manager:
         session.verify = False
         base = f"https://{self.entry.data['tv_host']}:1926/6"
 
+        def in_standby() -> bool:
+            """A TV without this endpoint (or that does not answer it) is judged by the Ambilight read alone."""
+            try:
+                power = session.get(f"{base}/powerstate", timeout=2)
+                return power.ok and str(power.json().get("powerstate", "")).lower() == "standby"
+            except (requests.RequestException, ValueError, AttributeError):
+                return False
+
         def fetch() -> tuple[int, int, int] | None:
             """The average Ambilight color, or None when the TV is off, in standby or does not answer."""
             try:
-                power = session.get(f"{base}/powerstate", timeout=2)
-                if power.status_code == 401:
-                    self.hass.loop.call_soon_threadsafe(self.auth_failed, "tv")
+                if in_standby():
                     return None
-                if power.ok:
-                    try:
-                        if str(power.json().get("powerstate", "")).lower() == "standby":
-                            return None
-                    except ValueError:
-                        pass  # a TV without this endpoint is judged by the Ambilight read alone
                 resp = session.get(f"{base}/ambilight/measured", timeout=2)
                 if resp.status_code == 401:
                     self.hass.loop.call_soon_threadsafe(self.auth_failed, "tv")
@@ -669,18 +752,27 @@ class Manager:
                 return None
 
         wait = 1.0
+        standby, power_due = False, 0.0
         while True:
-            # While streaming, the stream's own reads are used instead of asking the TV a second time.
+            # While streaming, the stream's own reads are used instead of asking the TV a second time. Some TVs may
+            # keep answering those in standby, so the power state still has to be asked for.
             layer = self.streamer.fresh_layer()
-            color = self._average_color(layer) if layer else await self.hass.async_add_executor_job(fetch)
-            changed = color != self.tv_color
-            self.tv_color = color
+            if layer:
+                if standby or time.monotonic() >= power_due:
+                    standby = await self.hass.async_add_executor_job(in_standby)
+                    power_due = time.monotonic() + POWER_CHECK_S
+                color = None if standby else self._average_color(layer)
+            else:
+                standby, power_due = False, 0.0
+                color = await self.hass.async_add_executor_job(fetch)
+            if color != self.tv_color:
+                self.tv_color = color
+                async_dispatcher_send(self.hass, self.color_signal)
             self._tv_misses = 0 if color else self._tv_misses + 1
             online = bool(color) or (self.tv_online and self._tv_misses < 3)  # one lost answer is not "off"
             if online != self.tv_online:
-                self.tv_online, changed = online, True
+                self.tv_online = online
                 self._evaluate_auto()
-            if changed:
                 self.notify()
             wait = 1.0 if color else min(TV_BACKOFF_MAX_S, wait * 2)  # back off while the TV does not answer
             await asyncio.sleep(wait)
@@ -692,8 +784,9 @@ class Manager:
     @callback
     def _start_extra(self) -> None:
         lights = self._extra_lights()
-        if not lights or self._extra_task:
+        if not lights or self._extra_task or self._closing:
             return
+        self._extra_driven = lights
         self._extra_task = self.hass.async_create_background_task(self._drive_extra(lights), f"{DOMAIN}_extra_lights")
         self._extra_task.add_done_callback(self._extra_done)
 
@@ -704,6 +797,9 @@ class Manager:
 
     @callback
     def _restart_extra(self) -> None:
+        if self._extra_task and not self._extra_task.done() and self._extra_driven == self._extra_lights():
+            return  # same lights, same settings: restarting would flash them back to their own state for nothing
+
         # Restore the old lights first, otherwise the next snapshot would capture streamed colors.
         async def _restart() -> None:
             await self._stop_extra()
@@ -728,9 +824,11 @@ class Manager:
         entity_ids = [light["entity_id"] for light in lights]
         caps = [self._light_caps(e) for e in entity_ids]
         async with self._extra_lock:
+            # A snapshot during the fade of the last restore would save some color in between.
+            await asyncio.sleep(max(0.0, self._restored_at + RESTORE_FADE_S + 0.3 - time.monotonic()))
             try:
                 await self.hass.services.async_call(
-                    "scene", "create", {"scene_id": f"{DOMAIN}_restore", "snapshot_entities": entity_ids}, blocking=True
+                    "scene", "create", {"scene_id": self._restore_scene, "snapshot_entities": entity_ids}, blocking=True
                 )
             except Exception as exc:  # noqa: BLE001 - e.g. the scene integration is not loaded
                 # Without a snapshot the lights could not be put back, so they are left alone.
@@ -743,6 +841,7 @@ class Manager:
         smooth: list[list[float] | None] = [None] * len(lights)  # a second, slower low-pass for these slow lights
         low_since: list[float | None] = [None] * len(lights)
         sent_vals: list[tuple | None] = [None] * len(lights)  # (brightness, rgb) of the last color command
+        switched = [-1e9] * len(lights)  # when a plain on/off light last switched
         split = [c["kind"] != "onoff" and self._sends_separately(light) for light, c in zip(lights, caps)]
         split_last: list[dict | None] = [None] * len(lights)  # what a split light was last sent
         split_call: list[asyncio.Task | None] = [None] * len(lights)
@@ -770,7 +869,12 @@ class Manager:
                 rgb = smooth[j]
                 if kind == "color":
                     rgb = limit_saturation(rgb, light.get("max_saturation") or caps[j]["gamut_sat"])
-                key, service, fields = extra_command(caps[j], rgb, bool(effect))
+                was_on = kind == "onoff" and sent[j] == (True,)
+                key, service, fields = extra_command(caps[j], rgb, bool(effect), was_on)
+                if kind == "onoff" and key != sent[j]:
+                    if now - switched[j] < ONOFF_MIN_S:
+                        continue
+                    switched[j] = now
                 if service == "turn_off" and kind != "onoff" and not effect:
                     # Do not power-cycle the light on every dark moment (it comes back at its own brightness):
                     # stay at the lowest level first and only switch off if the scene stays dark.
@@ -827,8 +931,11 @@ class Manager:
             await asyncio.sleep(0.05)
 
     async def _send_in_order(self, entity_id: str, calls: list[dict]) -> None:
-        for data in calls:
-            await self.hass.services.async_call("light", "turn_on", {"entity_id": entity_id, **data}, blocking=True)
+        try:
+            for data in calls:
+                await self.hass.services.async_call("light", "turn_on", {"entity_id": entity_id, **data}, blocking=True)
+        except Exception as exc:  # noqa: BLE001 - e.g. the light is offline; the next update tries again
+            _LOGGER.debug("could not update %s: %s", entity_id, exc)
 
     def _light_caps(self, entity_id: str) -> dict:
         return light_caps(self.hass.states.get(entity_id), self._matter_white_only(entity_id))
@@ -870,6 +977,10 @@ class Manager:
     async def _restore_extra(self) -> None:
         if self._snapshot:
             self._snapshot = False
+            self._restored_at = time.monotonic()
             await self.hass.services.async_call(
-                "scene", "turn_on", {"entity_id": f"scene.{DOMAIN}_restore", "transition": 0.8}, blocking=True
+                "scene",
+                "turn_on",
+                {"entity_id": f"scene.{self._restore_scene}", "transition": RESTORE_FADE_S},
+                blocking=True,
             )

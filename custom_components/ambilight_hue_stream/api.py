@@ -94,7 +94,12 @@ def hue_register(host: str, fingerprint: str | None = None) -> dict | None:
 
 
 def hue_entertainment_areas(host: str, user: str, fingerprint: str | None = None) -> dict[str, str]:
-    data = hue_http.session(user, fingerprint).get(
+    r = hue_http.session(user, fingerprint).get(
         f"https://{host}/clip/v2/resource/entertainment_configuration", timeout=10
-    ).json()["data"]
-    return {c["id"]: c["metadata"]["name"] for c in data}
+    )
+    if r.status_code != 200:
+        raise ApiError(f"could not read the entertainment areas: {r.status_code}")
+    try:
+        return {c["id"]: c["metadata"]["name"] for c in r.json()["data"]}
+    except (KeyError, TypeError) as exc:
+        raise ApiError(f"unexpected answer about the entertainment areas: {exc!r}") from exc

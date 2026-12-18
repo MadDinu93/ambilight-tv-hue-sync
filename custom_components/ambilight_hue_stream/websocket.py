@@ -5,7 +5,9 @@ from __future__ import annotations
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
+from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.dispatcher import async_dispatcher_connect
 
 from .const import DOMAIN
 from .manager import MAX_IMPORT
@@ -59,18 +61,45 @@ async def ws_get(hass, connection, msg):
 )
 @callback
 def ws_subscribe(hass, connection, msg):
-    from homeassistant.helpers.dispatcher import async_dispatcher_connect
-
     mgr = _manager(hass, msg.get("entry_id"))
     if not mgr:
         return connection.send_error(msg["id"], "not_found", "Ambilight TV + Hue Sync is not configured")
 
+    entry_id = mgr.entry.entry_id
+    watched = None  # the manager this panel is counted at
+
     @callback
     def forward() -> None:
-        connection.send_message(websocket_api.event_message(msg["id"], mgr.status()))
+        # Looked up every time: a reload of the entry (new pairing, new address) replaces the manager.
+        nonlocal watched
+        if (current := _manager(hass, entry_id)) is None:
+            return
+        if current is not watched:
+            watched = current
+            current.viewers += 1
+            hass.async_create_task(current.async_refresh_channels())
+        connection.send_message(websocket_api.event_message(msg["id"], current.status()))
 
-    connection.subscriptions[msg["id"]] = async_dispatcher_connect(hass, mgr.signal, forward)
+    @callback
+    def entry_changed(_change, entry) -> None:
+        if entry.entry_id == entry_id and entry.state is ConfigEntryState.LOADED:
+            forward()
+
+    unsubs = [
+        async_dispatcher_connect(hass, mgr.signal, forward),
+        async_dispatcher_connect(hass, SIGNAL_CONFIG_ENTRY_CHANGED, entry_changed),
+    ]
+
+    @callback
+    def unsubscribe() -> None:
+        for unsub in unsubs:
+            unsub()
+        if watched is not None:
+            watched.viewers -= 1
+
+    connection.subscriptions[msg["id"]] = unsubscribe
     connection.send_result(msg["id"])
+    forward()
 
 
 @websocket_api.websocket_command(

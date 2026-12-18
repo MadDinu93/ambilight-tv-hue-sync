@@ -56,6 +56,11 @@ const defaultZone = (x, z) => Object.keys(NATIVE_ZONES).map(Number).sort((a, b) 
   const [ax, az] = zoneCenter(a), [bx, bz] = zoneCenter(b);
   return (ax - x) ** 2 + (az - z) ** 2 - ((bx - x) ** 2 + (bz - z) ** 2);
 })[0];
+// A position in words, as seen from the sofa. The screen's edges are at -1 and 1.
+const placeName = (x, z) => {
+  const step = (v) => (v < -1.05 ? 0 : v < -0.33 ? 1 : v <= 0.33 ? 2 : v <= 1.05 ? 3 : 4);
+  return `${["Below the TV", "Lower part", "Middle height", "Upper part", "Above the TV"][step(z)]}, ${["left of the TV", "left side", "center", "right side", "right of the TV"][step(x)]}`;
+};
 const SMOOTHING_MODES = [
   { value: "standard", label: "Standard (sliders below)", hint: "Colour and brightness smoothing follow the two sliders below." },
   { value: "native", label: "TV filter (experimental)", hint: "Uses the TV's own temporal filter (gamma, a filter in luminance/colour space, then a square root): brightness reacts quickly when a scene gets brighter (~0.15 s) and fades slowly when it gets darker (~0.4 s); colour settles in ~0.15 s. The smoothing sliders are ignored; Gain is also used by the filter." },
@@ -121,25 +126,61 @@ class AmbilightHuePanel extends HTMLElement {
     try {
       this._apply(await this._msg("get"));
       this._unsub = await this._hass.connection.subscribeMessage((ev) => {
-        const lights = this._state?.lights;
-        this._state = { ...this._state, ...ev, lights };
-        this._renderStatus();
-        this._renderPresets();
-        this._renderEditorHead();
+        this._onUpdate({ ...this._state, ...ev, lights: this._state?.lights });
       }, { type: `${D}/subscribe`, entry_id: this._entryId });
     } catch (e) {
       this.shadowRoot.innerHTML = `<p style="padding:24px">Ambilight TV + Hue Sync: ${esc(e.message || e)}</p>`;
     }
   }
 
-  disconnectedCallback() { if (this._unsub) this._unsub(); this._unsub = null; this._hass = null; }
+  disconnectedCallback() { if (this._savePending) this._saveNow(); if (this._unsub) this._unsub(); this._unsub = null; this._hass = null; }
 
-  _apply(state, keepExtras = false) {
+  // `keep`: the same preset stays open, so what was changed here and not saved yet survives.
+  _apply(state, keep = false) {
     this._state = state;
-    if (!this._editId || !state.presets[this._editId]) this._editId = state.active;
-    this._draft = structuredClone(state.presets[this._editId]);
-    if (!keepExtras) this._extras = structuredClone(this._draft.extra_lights);
+    if (keep && this._draft && state.presets[this._editId]) this._merge(state.presets[this._editId]);
+    else this._load(state.presets[this._editId] ? this._editId : state.active);
     this._render();
+  }
+
+  // Open a preset in the editor.
+  _load(id) {
+    this._editId = id;
+    this._base = structuredClone(this._state.presets[id]); // as last seen on the server
+    this._draft = structuredClone(this._base);
+    this._extras = structuredClone(this._base.extra_lights);
+    this._selLight = 0;
+  }
+
+  // Something changed on the server, here or elsewhere (an automation, another browser).
+  _onUpdate(state) {
+    if (!this._draft || !state.presets[this._editId]) { this._apply(state); return; }
+    this._state = state;
+    const changed = this._merge(state.presets[this._editId]);
+    this._renderStatus();
+    this._renderPresets();
+    this._renderEditorHead();
+    if (changed.some((k) => k !== "extra_lights" && k !== "name")) this._renderEditor();
+    if (changed.includes("extra_lights")) this._renderLights();
+    if (changed.includes("name")) this._renderManage();
+  }
+
+  // Take over the settings that changed on the server, except those also changed here. Without this, saving one slider
+  // would put everything else back to what it was when the panel was opened. Returns the settings taken over.
+  // The draft is updated in place: the controls on the page hold on to it.
+  _merge(remote) {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    const changed = [];
+    const lightsClean = same(this._extras, this._draft.extra_lights);
+    for (const k of Object.keys(remote)) {
+      if (!same(remote[k], this._draft[k]) && same(this._draft[k], this._base[k])) {
+        this._draft[k] = structuredClone(remote[k]);
+        changed.push(k);
+      }
+    }
+    if (lightsClean && changed.includes("extra_lights")) { this._extras = structuredClone(this._draft.extra_lights); this._selLight = 0; }
+    this._base = structuredClone(remote);
+    return changed;
   }
 
   _lightsDirty() { return JSON.stringify(this._extras) !== JSON.stringify(this._draft.extra_lights); }
@@ -152,16 +193,33 @@ class AmbilightHuePanel extends HTMLElement {
   async _flush() { if (this._savePending) await this._saveNow(); }
 
   // ---------- actions ----------
-  async _toggleRun() { this._apply(await this._msg("run", { running: !this._state.running })); }
+  async _toggleRun() {
+    if (this._runBusy) return;
+    this._runBusy = true; this._renderStatus();
+    try {
+      await this._flush();
+      const state = await this._msg("run", { running: !this._state.running });
+      this._runBusy = false;
+      this._apply(state, true);
+    } catch (e) {
+      this._runBusy = false; this._renderStatus();
+      alert(e.message || String(e));
+    }
+  }
   async _activate(id) {
-    if (id !== this._editId && !this._confirmDiscard()) return;
+    const same = id === this._editId;
+    if (!same && !this._confirmDiscard()) return;
     await this._flush();
-    this._editId = id; this._apply(await this._msg("activate", { preset: id }));
+    try {
+      const state = await this._msg("activate", { preset: id });
+      if (!same) this._editId = id;
+      this._apply(state, same);
+    } catch (e) { alert(e.message || String(e)); }
   }
   async _edit(id) {
     if (id !== this._editId && !this._confirmDiscard()) { this._renderManage(); return; }
     await this._flush();
-    this._editId = id; this._draft = structuredClone(this._state.presets[id]); this._extras = structuredClone(this._draft.extra_lights); this._selLight = 0; this._render();
+    this._load(id); this._render();
   }
 
   // Sliders and selects save themselves a moment after the last change.
@@ -171,18 +229,30 @@ class AmbilightHuePanel extends HTMLElement {
     this._saveTimer = setTimeout(() => this._saveNow(), 300);
   }
 
+  _cancelSave() { clearTimeout(this._saveTimer); this._savePending = false; }
+
   async _saveNow() {
-    clearTimeout(this._saveTimer);
-    this._savePending = false;
+    this._cancelSave();
+    const id = this._editId, sent = structuredClone(this._draft);
     try {
-      const r = await this._msg("save", { preset_id: this._editId, preset: this._draft });
+      const r = await this._msg("save", { preset_id: id, preset: sent });
       this._state = { ...this._state, presets: r.presets, active: r.active };
+      if (id === this._editId && r.presets[id]) this._settle(sent, r.presets[id]);
       this._renderPresets(); this._renderManage(); this._renderEditorHead(); this._renderLightsBar();
       return true;
     } catch (e) {
       alert(`Could not save: ${e.message || e}`);  // e.g. a user who is not an administrator
       return false;
     }
+  }
+
+  // The server may tidy up what it was sent (a name already in use, for example): show what it really saved, unless it
+  // was changed again meanwhile.
+  _settle(sent, saved) {
+    const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+    if (same(this._extras, sent.extra_lights)) this._extras = structuredClone(saved.extra_lights);
+    for (const k of Object.keys(saved)) if (same(this._draft[k], sent[k])) this._draft[k] = structuredClone(saved[k]);
+    this._base = structuredClone(saved);
   }
 
   async _saveLights() {
@@ -200,14 +270,17 @@ class AmbilightHuePanel extends HTMLElement {
   async _saveName() {
     const v = this.shadowRoot.getElementById("pname").value.trim();
     if (!v) return;
+    const old = this._draft.name;
     this._draft.name = v;
-    await this._saveNow();
+    if (await this._saveNow()) this._renderManage(false);
+    else this._draft.name = old;
   }
 
   async _createPreset(base, label) {
     const name = prompt(label, base);
     if (!name || !name.trim()) return;
     if (!this._confirmDiscard()) return;
+    await this._flush();
     const preset = base === "New preset" ? { name: name.trim(), source: "video" } : { ...this._draft, extra_lights: structuredClone(this._extras), name: name.trim() };
     const r = await this._msg("save", { preset_id: null, preset });
     this._editId = r.preset_id;
@@ -232,6 +305,8 @@ class AmbilightHuePanel extends HTMLElement {
       const data = JSON.parse(await file.text());
       const list = Array.isArray(data) ? data : Array.isArray(data?.presets) ? data.presets : data && typeof data === "object" && data.name ? [data] : null;
       if (!list || !list.length) throw new Error("This file contains no presets.");
+      if (!this._confirmDiscard()) return;
+      await this._flush();
       const r = await this._msg("import", { presets: list });
       this._editId = r.added[r.added.length - 1];
       this._apply(r);
@@ -243,8 +318,12 @@ class AmbilightHuePanel extends HTMLElement {
 
   async _reset() {
     if (!confirm("Reset all presets to the built-in defaults?")) return;
-    this._editId = null;
-    this._apply(await this._msg("reset"));
+    this._cancelSave();
+    try {
+      const state = await this._msg("reset");
+      this._editId = state.active;
+      this._apply(state);
+    } catch (e) { alert(e.message || String(e)); }
   }
 
   // ---------- render ----------
@@ -288,13 +367,20 @@ class AmbilightHuePanel extends HTMLElement {
       ? s.tv_style.category === "off" ? "TV Ambilight off" : s.tv_style.category === "video" ? "Follow video · " + s.tv_style.name : s.tv_style.category === "audio" ? "Music (shown as Standard)" : "Fixed color (shown as warm white)"
       : "";
     const facts = [`Preset: ${s.presets[s.active]?.name ?? "—"}`, s.tv_source ? `Source: ${s.tv_source}` : "", tvAmb, st.tv_reads_per_s ? `${st.tv_reads_per_s}/s · ${st.tv_read_median_ms} ms` : ""].filter(Boolean);
-    el.innerHTML = `
+    this._setHtml(el, `
       <div class="ctl-main">
-        <button class="run ${s.running ? "on" : ""}" id="run">${s.running ? "■ Stop" : "▶ Start"}</button>
+        <button class="run ${s.running ? "on" : ""}" id="run" ${this._runBusy ? "disabled" : ""}>${s.running ? "■ Stop" : "▶ Start"}</button>
         <div class="ctl-text"><b class="${s.error && !s.running ? "err" : ""}">${esc(text)}</b>
           <span class="muted">${facts.map(esc).join(" · ")}</span></div>
-      </div>`;
+      </div>`);
     el.querySelector("#run").onclick = () => this._toggleRun();
+  }
+
+  // Replace the content of `el`, but only when it differs: a click is lost if its button is replaced halfway.
+  _setHtml(el, html) {
+    if (el._html === html) return;
+    el._html = html;
+    el.innerHTML = html;
   }
 
   _renderNetTest() {
@@ -335,11 +421,11 @@ class AmbilightHuePanel extends HTMLElement {
     const el = this.shadowRoot.getElementById("presets");
     if (!el) return;
     const s = this._state;
-    el.innerHTML = Object.entries(s.presets).map(([id, p]) => `
+    this._setHtml(el, Object.entries(s.presets).map(([id, p]) => `
       <div class="chip ${id === s.active ? "active" : ""} ${id === this._editId ? "editing" : ""}" data-id="${esc(id)}">
         <button class="chip-main" data-act="activate"><span class="pname">${esc(p.name)}</span><span class="pmeta">${esc(this._presetMeta(p))}</span></button>
         <button class="chip-edit" data-act="edit" title="Edit this preset without activating it" aria-label="Edit ${esc(p.name)}">✎</button>
-      </div>`).join("");
+      </div>`).join(""));
     el.querySelectorAll(".chip").forEach((card) => {
       card.querySelector('[data-act="activate"]').onclick = () => this._activate(card.dataset.id);
       card.querySelector('[data-act="edit"]').onclick = () => this._edit(card.dataset.id);
@@ -415,7 +501,7 @@ class AmbilightHuePanel extends HTMLElement {
     const el = this.shadowRoot.getElementById("lights");
     if (!el) return;
     el.innerHTML = `
-      <div class="sub first">Light positions <span class="muted">(tap the diagram to move the selected non-Hue light)</span></div>
+      <div class="sub first">Light positions <span class="muted">(as seen from the sofa; tap the diagram to move the selected non-Hue light)</span></div>
       <svg id="diagram" viewBox="-2.84 -1.6 5.69 3.2"></svg>
       <div class="row btns"><button class="ghost" id="refreshpos">Refresh Hue light positions</button></div>
       <div class="sub">Non-Hue lights <span class="muted">(regular light commands, ~0.3–0.5 s latency)</span></div>
@@ -472,16 +558,19 @@ class AmbilightHuePanel extends HTMLElement {
     el.querySelector("#lights-discard").onclick = () => this._discardLights();
   }
 
-  _renderManage() {
+  _renderManage(keepName = true) {
     const el = this.shadowRoot.getElementById("manage-body");
     if (!el) return;
+    // A name typed but not saved yet survives a redraw for the same preset.
+    const old = el.querySelector("#pname");
+    const typed = keepName && old && old.dataset.id === this._editId && old.value !== old.dataset.saved ? old.value : null;
     const d = this._draft;
     const presets = Object.entries(this._state.presets);
     el.innerHTML = `
       <div class="field"><label for="pick">Preset being edited</label>
         <select id="pick">${presets.map(([id, p]) => `<option value="${esc(id)}" ${id === this._editId ? "selected" : ""}>${esc(p.name)}${id === this._state.active ? " (active)" : ""}</option>`).join("")}</select></div>
       <div class="field"><label for="pname">Name</label>
-        <div class="inline"><input id="pname" value="${esc(d.name)}" maxlength="40"><button id="rename" disabled>Save</button></div></div>
+        <div class="inline"><input id="pname" data-id="${esc(this._editId)}" data-saved="${esc(d.name)}" value="${esc(d.name)}" maxlength="40"><button id="rename" disabled>Save</button></div></div>
       <div class="row btns wrapbtns">
         <button id="new">+ New</button>
         <button class="ghost" id="dup">Duplicate…</button>
@@ -498,6 +587,7 @@ class AmbilightHuePanel extends HTMLElement {
     const name = el.querySelector("#pname"), rename = el.querySelector("#rename");
     el.querySelector("#pick").onchange = (e) => { this._edit(e.target.value); };
     name.oninput = () => { rename.disabled = !name.value.trim() || name.value.trim() === d.name; };
+    if (typed !== null) { name.value = typed; name.oninput(); }
     name.onkeydown = (e) => { if (e.key === "Enter" && !rename.disabled) this._saveName(); };
     rename.onclick = () => this._saveName();
     el.querySelector("#new").onclick = () => this._newPreset();
@@ -505,8 +595,9 @@ class AmbilightHuePanel extends HTMLElement {
     el.querySelector("#export").onclick = () => this._exportOne();
     el.querySelector("#del").onclick = async () => {
       if (!confirm(`Delete preset "${d.name}"?`)) return;
-      try { const id = this._editId; this._editId = null; this._apply(await this._msg("delete", { preset_id: id })); }
-      catch (e) { alert(e.message); }
+      this._cancelSave(); // a late save would bring the preset back
+      try { this._apply(await this._msg("delete", { preset_id: this._editId })); }
+      catch (e) { alert(e.message || String(e)); }
     };
     const file = el.querySelector("#importfile");
     el.querySelector("#import").onclick = () => file.click();
@@ -525,7 +616,7 @@ class AmbilightHuePanel extends HTMLElement {
     el.innerHTML = `<div class="sub">TV zone per Hue light</div>` + chans.map((c) => {
       const auto = defaultZone(c.x, c.z);
       const cur = d.native_zones[String(c.id)];
-      return `<div class="field"><label>Light ${c.id} <small>(x ${c.x.toFixed(2)}, z ${c.z.toFixed(2)})</small></label>
+      return `<div class="field"><label>Light ${c.id} <small>${placeName(c.x, c.z)}</small></label>
         <select data-ch="${c.id}"><option value="" ${cur === undefined ? "selected" : ""}>Auto – ${NATIVE_ZONE_NAMES[auto]}</option>
         ${NATIVE_ZONE_NAMES.map((n, k) => `<option value="${k}" ${cur === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>`;
     }).join("");
@@ -544,12 +635,15 @@ class AmbilightHuePanel extends HTMLElement {
     el.innerHTML = this._extras.map((l, i) => `
       <div class="extra ${i === this._selLight ? "sel" : ""}" data-i="${i}">
         <div class="extra-top">
-          <select data-f="entity_id">${lights.map((o) => `<option value="${esc(o.entity_id)}" ${o.entity_id === l.entity_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>
+          <select data-f="entity_id">${lights.some((o) => o.entity_id === l.entity_id) ? "" : `<option value="${esc(l.entity_id)}" selected>${esc(l.entity_id || "—")} (not available)</option>`}${lights.map((o) => `<option value="${esc(o.entity_id)}" ${o.entity_id === l.entity_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>
           <button class="ghost icon" data-f="remove" aria-label="Remove this light">✕</button>
         </div>
+        <div class="place">
+          <div>Position: <output>${placeName(l.x, l.z)}</output></div>
+          <label><span>Left</span><input type="range" data-f="x" aria-label="Position from left to right" min="-1.5" max="1.5" step="0.05" value="${l.x}"><span>Right</span></label>
+          <label><span>Low</span><input type="range" data-f="z" aria-label="Position from low to high" min="-1.5" max="1.5" step="0.05" value="${l.z}"><span>High</span></label>
+        </div>
         <div class="extra-nums">
-          <label>X <input type="number" inputmode="decimal" data-f="x" min="-1.5" max="1.5" step="0.05" value="${l.x}"></label>
-          <label>Z <input type="number" inputmode="decimal" data-f="z" min="-1.5" max="1.5" step="0.05" value="${l.z}"></label>
           <label>Hz <input type="number" inputmode="decimal" data-f="update_hz" min="0.2" max="10" step="0.5" value="${l.update_hz}"></label>
           <label>Fade s <input type="number" inputmode="decimal" data-f="transition" min="0" max="5" step="0.1" value="${l.transition}"></label>
           <label>Smoothing <select data-f="smoothing">${SMOOTHING_LEVELS.map((o) => `<option value="${o.value}" ${(l.smoothing || "auto") === o.value ? "selected" : ""}>${o.label}</option>`).join("")}</select></label>
@@ -569,7 +663,18 @@ class AmbilightHuePanel extends HTMLElement {
         const f = inp.dataset.f;
         if (f === "detect") { inp.onclick = () => this._detectRate(i); return; }
         if (f === "remove") { inp.onclick = () => { this._extras.splice(i, 1); this._selLight = 0; this._renderExtras(); this._renderDiagram(); this._renderLightsBar(); }; return; }
-        inp.onfocus = () => { if (this._selLight !== i) { this._selLight = i; this.shadowRoot.querySelectorAll(".extra").forEach((r, k) => r.classList.toggle("sel", k === i)); this._renderDiagram(); } };
+        const select = () => { if (this._selLight !== i) { this._selLight = i; el.querySelectorAll(".extra").forEach((r, k) => r.classList.toggle("sel", k === i)); this._renderDiagram(); } };
+        inp.onfocus = select;
+        if (f === "x" || f === "z") {
+          inp.oninput = () => { // the diagram and the description follow while dragging
+            select(); // not every phone browser focuses a slider
+            const l = this._extras[i];
+            l[f] = Number(inp.value);
+            row.querySelector(".place output").textContent = placeName(l.x, l.z);
+            this._renderDiagram(); this._renderLightsBar();
+          };
+          return;
+        }
         inp.onchange = () => { this._extras[i][f] = f === "entity_id" || f === "smoothing" || f === "separate" ? inp.value : f === "max_saturation" ? (inp.value === "" ? null : Math.max(40, Math.min(100, Number(inp.value))) / 100) : Number(inp.value); this._renderDiagram(); this._renderLightsBar(); };
       });
     });
@@ -591,7 +696,7 @@ class AmbilightHuePanel extends HTMLElement {
       if (!this._extras.length) return;
       const pt = svg.createSVGPoint(); pt.x = e.clientX; pt.y = e.clientY;
       const p = pt.matrixTransform(svg.getScreenCTM().inverse());
-      const l = this._extras[this._selLight];
+      const l = this._extras[this._selLight] || this._extras[0];
       l.x = Math.round(Math.max(-1.5, Math.min(1.5, p.x / A)) * 20) / 20;
       l.z = Math.round(Math.max(-1.5, Math.min(1.5, -p.y)) * 20) / 20;
       this._renderExtras(); this._renderDiagram(); this._renderLightsBar();
@@ -673,6 +778,11 @@ const CSS = `
   .extra-top { display:flex; gap:8px; align-items:center; }
   .detect { margin-top:10px; display:flex; flex-direction:column; align-items:flex-start; gap:6px; }
   .detect small { font-size:12px; overflow-wrap:anywhere; }
+  .place { margin-top:10px; font-size:14px; }
+  .place output { font-weight:500; }
+  .place label { display:flex; align-items:center; gap:8px; font-size:12px; color: var(--secondary-text-color); }
+  .place label span { width:32px; flex:none; } .place label span:last-child { text-align:right; }
+  .place input[type=range] { flex:1; min-width:0; height:38px; margin:0; accent-color: var(--primary-color); touch-action: pan-y; }
   .extra-nums { display:grid; grid-template-columns: repeat(2, 1fr); gap:8px; margin-top:8px; }
   .extra-nums label.wide { grid-column: 1 / -1; }
   .extra-nums label { font-size:12px; color: var(--secondary-text-color); display:flex; flex-direction:column; gap:4px; }
