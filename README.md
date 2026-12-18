@@ -21,7 +21,7 @@ That removes the ~1 s lag of REST-based setups, which are limited by the bridge 
 - **Native preset**: reproduces the look of the TV's built-in Ambilight+Hue, including an adjustable "native delay" that emulates its slower, REST-like behaviour.
 - **TV Ambilight Style** preset: follows the style selected on the TV (Standard, Cinema, Sports, Game), its Ambilight brightness and saturation.
 - Optional **non-Hue lights** per preset (any `light.*` entity), driven with a rate-limited `light.turn_on` and restored to their previous state when the stream stops. Lights that cannot show colour are supported too: white-temperature lights follow the warmth of the scene, brightness-only lights its brightness, and plain on/off lights switch on bright scenes.
-- **Start and stop by themselves** (optional): when the TV turns on, or only while it shows an HDMI input, and stop on standby. Each TV input (HDMI 1 to 4, apps, other) can also **pick its own preset** automatically. Both are in *Configure* on the integration (the input is read over ADB).
+- **Optional automatic start and stop** (off by default): start when the TV turns on, or only while it shows an HDMI input, and stop on standby. You can also choose a **preset for each TV input** (HDMI 1 to 4, apps, other). Both are in *Configure* on the integration (the input is read over ADB).
 - **Presets can be shared**: export one preset or all of them as a JSON file in the panel, and import a file from someone else (imports never overwrite, and lights that do not exist in your Home Assistant are left out).
 - Entities: a `switch` to start/stop the stream, a `select` for the active preset, a `number` for the maximum brightness, sensors for the average screen colour and the active TV input, a button to refresh the light positions, and diagnostic entities (sync status, TV read latency and rate, TV reachable).
 - Survives trouble: if the Hue bridge ends the entertainment session or restarts, the stream reconnects by itself for up to two minutes. If the TV or the bridge stops accepting the integration (pairing revoked, key deleted), Home Assistant shows a **repair** that re-pairs without removing the integration, and *Reconfigure* changes the TV or bridge IP address.
@@ -179,11 +179,12 @@ data:
 
 Changing presets (and importing them) needs an administrator; starting, stopping and switching presets does not.
 
-### Start and stop by themselves, a preset per input
+### Optional: automatic start and stop, a preset per input
 
+Both are off until you turn them on; without them you start and stop the sync yourself.
 Open the integration in **Settings → Devices & services** and choose **Configure**:
 
-- *Start and stop automatically*: **Off**, **when the TV is on** (stop on standby), or **when the TV shows an HDMI input** (needs the TV source sensor over ADB).
+- *Start and stop automatically*: **Off** (default), **when the TV is on** (stop on standby), or **when the TV shows an HDMI input** (needs the TV source sensor over ADB).
   It acts when the TV or the input *changes*, so a sync you stopped by hand stays stopped until then.
 - *Preset for HDMI 1 to 4, apps and other inputs*: the preset that is activated when the TV switches to that input.
 

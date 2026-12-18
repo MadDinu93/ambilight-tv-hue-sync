@@ -7,7 +7,8 @@ This release includes everything since 0.5.7. Restart Home Assistant after updat
 ### New
 
 - **Panel redesigned for phones**: presets are chosen from a list, with New, Duplicate, Save, Export and Delete. Light positions and non-Hue lights have their own section with a Save button, and you are warned before losing unsaved changes.
-- **Start and stop automatically** when the TV turns on or shows an HDMI input, and pick a **preset per input**.
+- **Optional automatic start and stop** (off by default): in *Configure* you can choose to start the sync when the TV turns on, or only when it shows an HDMI input. If you leave it off, you start and stop the sync yourself, as before.
+- **Optional preset per input** (not set by default): choose which preset is activated when the TV switches to an input.
 - **Share presets**: export and import them as JSON files.
 - **Non-Hue lights**: per-light smoothing, maximum saturation and separate colour / brightness commands, plus **Auto-configure**, which measures how fast a light can follow.
 - **New entities**: maximum brightness, average screen colour, sync status, TV read latency and rate, TV reachable.
