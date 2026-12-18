@@ -222,7 +222,9 @@ async def test_diagnostics_hide_addresses(hass, integration):
     hass.config_entries.async_update_entry(entry, unique_id="192.0.2.10_area-1")
     await hass.config_entries.async_setup(entry.entry_id)
     entry.runtime_data.streamer.error = "HTTPSConnectionPool(host='192.0.2.20')"
+    entry.runtime_data.hue_channels = [{"id": 0, "x": 0, "z": 0, "key": "k", "name": "Anna's lamp"}]
     text = str(await async_get_config_entry_diagnostics(hass, entry))
+    assert "Anna" not in text
     for secret in ("192.0.2", "area-1", "tvuser", "tvpass", "hueuser"):
         assert secret not in text
 

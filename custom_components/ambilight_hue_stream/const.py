@@ -94,8 +94,7 @@ DEFAULT_PRESETS = {
     # Mimics the TV's own Ambilight+Hue: its 10 edge zones, ~2.35x brightness gain, its gamma (which already deepens colours) and
     # (optionally, native_delay) its slow Hue transitions, as measured on one TV firmware. Off by default:
     # at 100 % the lights trail the picture by up to about 2 s, which looks like a fault.
-    # Saturation 0.55: compared by eye, at 1.0 the Hue lights are more vivid than the LEDs behind the TV.
-    "native": {"name": "Native", "source": "video", "dark_content": "low", "brightness": 100, "saturation": 0.55,
+    "native": {"name": "Native", "source": "video", "dark_content": "low", "brightness": 100, "saturation": 1.0,
                "smoothing_color": 160, "smoothing_brightness": 160, "spread": 0.7, "gain": 2.35, "curve": 1.0,
                "min_brightness": 5, "zone_mode": "native", "native_delay": 0, "smoothing_mode": "native", "extra_lights": []},
     "movie": {"name": "Movie", "source": "video", "dark_content": "low", "brightness": 70, "saturation": 1.0,

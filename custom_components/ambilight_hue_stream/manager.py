@@ -62,6 +62,7 @@ from .hue_http import HueAuthError
 from .streamer import RESTORE_FADE_S, Streamer
 
 _LOGGER = logging.getLogger(__name__)
+_LIGHT_KEY = re.compile(r"[0-9a-f-]{36}:\d+")  # entertainment service id and segment of a Hue light
 STORE_VERSION = 1
 MAX_IMPORT = 50
 
@@ -204,6 +205,18 @@ def limit_saturation(rgb: list[float], limit: float) -> list[float]:
     return [level * (1 - limit * (1 - v / level)) for v in rgb]
 
 
+def zones_by_light(zones: dict[str, int], channels: list[dict]) -> dict[str, int]:
+    """Tie zones saved per channel number to the light that has that number now: the numbers change when lights are added."""
+    keys = {str(c["id"]): c.get("key") for c in channels}
+    if not channels or not all(keys.values()):
+        return zones
+    out = {k: z for k, z in zones.items() if ":" in k}
+    for number, zone in zones.items():
+        if key := keys.get(number):
+            out.setdefault(key, zone)
+    return out
+
+
 def _clean_preset(raw: dict, name_fallback: str) -> dict:
     out = {"name": str(raw.get("name") or name_fallback)[:40]}
     # Missing keys (e.g. tunables added later) come from the matching default preset.
@@ -223,8 +236,9 @@ def _clean_preset(raw: dict, name_fallback: str) -> dict:
     native_zones = raw.get("native_zones")
     for ch, zone in (native_zones.items() if isinstance(native_zones, dict) else ()):
         try:
+            # Keyed by light (see Streamer.channels); up to 0.10.2, and until the bridge was read, by channel number.
             if 0 <= int(zone) <= 9:
-                zones[str(int(ch))] = int(zone)
+                zones[ch if _LIGHT_KEY.fullmatch(str(ch)) else str(int(ch))] = int(zone)
         except (TypeError, ValueError):
             continue
     out["native_zones"] = zones
@@ -645,7 +659,15 @@ class Manager:
                 return
             _LOGGER.debug("could not read entertainment channels: %s", exc)
             return
-        if channels != self.hue_channels:
+        moved = False
+        for p in self.presets.values():
+            zones = zones_by_light(p["native_zones"], channels)
+            if zones != p["native_zones"]:
+                p["native_zones"], moved = zones, True
+        if moved:
+            self._apply_active()
+            self._save()
+        if moved or channels != self.hue_channels:
             self.hue_channels = channels
             self.notify()
 

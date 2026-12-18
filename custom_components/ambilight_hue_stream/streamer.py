@@ -254,6 +254,7 @@ class Streamer:
         self.extra_out: list[list[float]] = []  # smoothed RGB (0..1, brightness applied) for those lights
         self._orig: dict[int, list[float]] = {}  # channel id -> RGB the light had before streaming
         self._pos: dict[int, tuple[float, float]] = {}  # channel id -> (x, z), refreshed from the bridge
+        self._light_names: dict[str, str] = {}  # entertainment service id -> name
         self.on_auth_error: Callable[[str], None] | None = None  # called (from a thread) with "tv" or "hue"
         self.reconnecting = False  # the Hue session ended and is being set up again
         self.established = False  # the current (or last) session got through to the bridge
@@ -282,7 +283,26 @@ class Streamer:
     def channels(self) -> list[dict]:
         with self._http() as http:
             data = hue_http.check_auth(http.get(self._cfg_url, timeout=5)).json()["data"][0]
-        return [{"id": c["channel_id"], "x": c["position"]["x"], "z": c["position"]["z"]} for c in data["channels"]]
+            out = []
+            for c in data["channels"]:
+                channel = {"id": c["channel_id"], "x": c["position"]["x"], "z": c["position"]["z"]}
+                if members := c.get("members"):
+                    # The bridge numbers the channels again when a light is added or removed; this key stays the same.
+                    channel["key"] = f"{members[0]['service']['rid']}:{members[0].get('index', 0)}"
+                out.append(channel)
+            rids = {c["key"].split(":")[0] for c in out if "key" in c}
+            if not rids <= self._light_names.keys():
+                self._light_names = dict.fromkeys(rids, "") | self._read_light_names(http)
+        return [{**c, "name": self._light_names.get(c.get("key", "").split(":")[0], "")} for c in out]
+
+    def _read_light_names(self, http) -> dict[str, str]:
+        """Entertainment service id -> the name the light has in the Hue app."""
+        try:
+            devices = http.get(f"https://{self.cfg['hue_host']}/clip/v2/resource/device", timeout=5).json()["data"]
+            return {s["rid"]: d["metadata"]["name"] for d in devices for s in d["services"] if s["rtype"] == "entertainment"}
+        except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
+            _LOGGER.debug("could not read the light names: %s", exc)  # the numbers alone still work
+            return {}
 
     def refresh_positions(self) -> list[dict]:
         """Re-read channel positions from the bridge; a running stream picks them up on its next TV frame."""
@@ -459,7 +479,7 @@ class Streamer:
             mode, spread, count = s_.get("zone_mode", "smooth"), s_["spread"], int(s_.get("zone_count", 3))
             nz = s_.get("native_zones") or {}
             hue_pos = [self._pos.get(c["id"], (c["x"], c["z"])) for c in chans]
-            hue_zones = [nz.get(str(c["id"])) for c in chans]
+            hue_zones = [nz.get(c.get("key"), nz.get(str(c["id"]))) for c in chans]
             extra_pos = list(self.extra_positions)
             extra_zones = [None] * len(extra_pos)
             latest["hue"] = sampler.sample(layer, hue_pos, mode, spread, count, hue_zones, sat)

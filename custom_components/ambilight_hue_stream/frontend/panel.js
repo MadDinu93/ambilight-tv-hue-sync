@@ -61,6 +61,7 @@ const placeName = (x, z) => {
   const step = (v) => (v < -1.05 ? 0 : v < -0.33 ? 1 : v <= 0.33 ? 2 : v <= 1.05 ? 3 : 4);
   return `${["Below the TV", "Lower part", "Middle height", "Upper part", "Above the TV"][step(z)]}, ${["left of the TV", "left side", "center", "right side", "right of the TV"][step(x)]}`;
 };
+const lightName = (c) => (c.name ? `${c.id} · ${c.name}` : `Light ${c.id}`);
 const SMOOTHING_MODES = [
   { value: "standard", label: "Standard (sliders below)", hint: "Colour and brightness smoothing follow the two sliders below." },
   { value: "native", label: "TV filter (experimental)", hint: "Uses the TV's own temporal filter (gamma, a filter in luminance/colour space, then a square root): brightness reacts quickly when a scene gets brighter (~0.15 s) and fades slowly when it gets darker (~0.4 s); colour settles in ~0.15 s. The smoothing sliders are ignored; Gain is also used by the filter." },
@@ -503,6 +504,7 @@ class AmbilightHuePanel extends HTMLElement {
     el.innerHTML = `
       <div class="sub first">Light positions <span class="muted">(as seen from the sofa; tap the diagram to move the selected non-Hue light)</span></div>
       <svg id="diagram" viewBox="-2.84 -1.6 5.69 3.2"></svg>
+      <small class="muted" id="huenames"></small>
       <div class="row btns"><button class="ghost" id="refreshpos">Refresh Hue light positions</button></div>
       <div class="sub">Non-Hue lights <span class="muted">(regular light commands, ~0.3–0.5 s latency)</span></div>
       <div id="extras"></div>
@@ -615,13 +617,15 @@ class AmbilightHuePanel extends HTMLElement {
     d.native_zones = d.native_zones || {};
     el.innerHTML = `<div class="sub">TV zone per Hue light</div>` + chans.map((c) => {
       const auto = defaultZone(c.x, c.z);
-      const cur = d.native_zones[String(c.id)];
-      return `<div class="field"><label>Light ${c.id} <small>${placeName(c.x, c.z)}</small></label>
-        <select data-ch="${c.id}"><option value="" ${cur === undefined ? "selected" : ""}>Auto – ${NATIVE_ZONE_NAMES[auto]}</option>
+      const key = c.key || String(c.id);
+      const cur = d.native_zones[key] ?? d.native_zones[String(c.id)];
+      return `<div class="field"><label>${esc(lightName(c))} <small>${placeName(c.x, c.z)}</small></label>
+        <select data-ch="${esc(key)}" data-id="${c.id}"><option value="" ${cur === undefined ? "selected" : ""}>Auto – ${NATIVE_ZONE_NAMES[auto]}</option>
         ${NATIVE_ZONE_NAMES.map((n, k) => `<option value="${k}" ${cur === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>`;
     }).join("");
     el.querySelectorAll("select[data-ch]").forEach((s) => {
       s.onchange = () => {
+        delete d.native_zones[s.dataset.id]; // saved per number, before 0.10.3
         if (s.value === "") delete d.native_zones[s.dataset.ch]; else d.native_zones[s.dataset.ch] = Number(s.value);
         this._queueSave();
       };
@@ -684,6 +688,8 @@ class AmbilightHuePanel extends HTMLElement {
     const svg = this.shadowRoot.getElementById("diagram");
     if (!svg) return;
     const chans = this._state.hue_channels || [];
+    const names = this.shadowRoot.getElementById("huenames");
+    if (names) names.textContent = chans.some((c) => c.name) ? `Hue lights: ${chans.map(lightName).join(", ")}` : "";
     const A = 16 / 9; // TVs are wide: x in -1..1 spans the screen width, z in -1..1 its height
     svg.setAttribute("viewBox", `${-1.6 * A} -1.6 ${3.2 * A} 3.2`);
     // SVG y grows downward; Hue/our z grows upward.

@@ -204,3 +204,36 @@ def test_pinned_certificate_is_used():
     with patch(f"{PKG}.hue_http._PinnedAdapter") as adapter:
         hue_http.session_for(DATA)
     adapter.assert_called_once_with(DATA["hue_cert_sha256"])
+
+
+def test_chosen_zone_reaches_the_light_whatever_its_number(make, monkeypatch):
+    seen = []
+    sample = streamer.ZoneSampler.sample
+
+    def spy(self, layer, positions, mode, spread, count, zones, saturation):
+        seen.append(list(zones))
+        return sample(self, layer, positions, mode, spread, count, zones, saturation)
+
+    monkeypatch.setattr(streamer.ZoneSampler, "sample", spy)
+    s = make(Bridge())
+    s.settings["native_zones"] = {"ent:0": 7, "0": 2}
+    s.start()
+    wait_for(lambda: [7] in seen)
+    s.stop(wait=True)
+    assert [2] not in seen
+
+
+def test_light_names_are_read_once_and_are_optional(make):
+    bridge = Bridge()
+    s = make(bridge)
+    assert s.channels() == [{"id": 0, "x": 0, "z": 0, "key": "ent:0", "name": ""}]
+    asked = []
+    device = {"metadata": {"name": "Fado"}, "services": [{"rid": "ent", "rtype": "entertainment"}]}
+
+    def get(url, **_):
+        asked.append(url)
+        return answer(data={"data": [AREA] if "entertainment_configuration" in url else [device]})
+
+    bridge.get, s._light_names = get, {}
+    assert s.channels()[0]["name"] == "Fado" and s.channels()[0]["name"] == "Fado"
+    assert sum(url.endswith("/device") for url in asked) == 1

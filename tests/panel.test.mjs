@@ -115,3 +115,18 @@ test("positions are described in words and sliders move the light", () => {
   assert.equal(p._extras[0].x, -1.2);
   assert.equal(out.textContent, "Upper part, left of the TV");
 });
+
+test("a TV zone is saved for the light, not for its number", () => {
+  const p = new Panel();
+  const select = { dataset: { ch: "rid:0", id: "0" }, value: "7" };
+  const box = { innerHTML: "", querySelectorAll: () => [select] };
+  p.shadowRoot = { getElementById: () => box };
+  p._queueSave = () => {};
+  p._state = state(undefined, { hue_channels: [{ id: 0, x: 1, z: -0.8, key: "rid:0", name: "<Fado>" }] });
+  p._draft = { zone_mode: "native", native_zones: { 0: 2 } };
+  p._renderNativeZones();
+  assert.match(box.innerHTML, /0 · &lt;Fado&gt;/);
+  assert.match(box.innerHTML, /value="2" selected/);
+  select.onchange();
+  assert.deepEqual(p._draft.native_zones, { "rid:0": 7 });
+});

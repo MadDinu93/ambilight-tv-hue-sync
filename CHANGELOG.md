@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.10.3
+
+Restart Home Assistant after updating.
+
+### Fixed
+
+- **TV zones chosen per Hue light stay with that light** when lights are added to or removed from the entertainment area. Before, they could move to another light, which then followed the wrong part of the screen. If you added or removed lights earlier, check the zones once under *TV zone per Hue light*.
+
+### Improved
+
+- The panel shows the names of the Hue lights, not only their numbers.
+- The Native preset starts with *Saturation* at 1.0 again (0.55 in 0.10.2), for vivid colors. Lower it if you want them closer to the LEDs behind the TV. Presets you already have keep their value.
+
 ## 0.10.2
 
 Restart Home Assistant after updating.

@@ -124,3 +124,13 @@ def test_no_default_preset_lags_behind_on_purpose():
     from custom_components.ambilight_hue_stream.const import DEFAULT_PRESETS
 
     assert all(not p.get("native_delay") for p in DEFAULT_PRESETS.values())
+
+
+def test_zones_follow_the_light_when_channels_are_renumbered():
+    a, b, new = (f"{c * 8}-1111-4111-8111-{c * 12}:0" for c in "abc")
+    zones = manager.zones_by_light({"0": 2, "1": 7, "5": 4}, [{"id": 0, "key": a}, {"id": 1, "key": b}])
+    assert zones == {a: 2, b: 7}  # a number without a light must not reach a light that is added later
+    assert manager._clean_preset({"native_zones": zones}, "game")["native_zones"] == zones
+    renumbered = [{"id": 0, "key": new}, {"id": 1, "key": a}, {"id": 2, "key": b}]
+    assert manager.zones_by_light(zones, renumbered) == zones
+    assert manager.zones_by_light({"0": 2}, []) == {"0": 2}  # the bridge was not read yet

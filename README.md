@@ -126,7 +126,7 @@ The same TV on 2.4 GHz Wi-Fi measured roughly 280 ms ping with a 6 Mbit/s link, 
 | Native delay | 0 % = as fast as possible, 100 % = like the TV's own Ambilight+Hue (slow Hue transitions, one light updated at a time; up to about 2 s behind the picture). Off by default. |
 | Gain / Curve | How strongly the TV's (low) measured values are boosted, and the brightness response. |
 | Min / Max brightness | The range the lights use on lit scenes. |
-| Saturation | Above 1 = more vivid, below 1 = more pastel. The Native preset starts at 0.55, to match the LEDs behind the TV (compared by eye on one TV). |
+| Saturation | Above 1 = more vivid, below 1 = more pastel. If the Hue lights look more vivid than the LEDs behind the TV, try 0.55 to 0.8. |
 | Ambilight on dark content | Glow kept on near-black scenes (Off / Low / Medium / High). |
 | Non-Hue lights | Extra `light.*` entities with their own position on the screen (see below). |
 
@@ -136,7 +136,7 @@ The same TV on 2.4 GHz Wi-Fi measured roughly 280 ms ping with a 6 Mbit/s link, 
 - **Nearest zone on its side:** only the single edge zone closest to the light.
 - **Average of several zones on its side:** the *N* zones nearest to the light along its side.
 - **Average of the whole side:** the whole left, right, top or bottom edge.
-- **TV zones:** the TV's own 10 Ambilight zones. By default each light uses the zone closest to its position; you can pick a zone per light in the panel.
+- **TV zones:** the TV's own 10 Ambilight zones. By default each light uses the zone closest to its position; you can pick a zone per light in the panel. The choice belongs to the light, also when lights are added to the area later.
 
 ### Non-Hue lights
 

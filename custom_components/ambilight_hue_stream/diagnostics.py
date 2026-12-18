@@ -57,6 +57,6 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             "active_preset": mgr.active,
             "hue_certificate_pinned": bool(entry.data.get(CONF_HUE_CERT)),
         },
-        "hue_channels": mgr.hue_channels,
+        "hue_channels": [{k: c[k] for k in ("id", "x", "z")} for c in mgr.hue_channels],
         "presets": mgr.presets,
     }
