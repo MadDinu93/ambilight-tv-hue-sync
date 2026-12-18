@@ -21,8 +21,11 @@
         }
       },
       "hue_link": {
+        "title": "Bridge Hue"
+      },
+      "hue_link_retry": {
         "title": "Bridge Hue",
-        "description": "Apasă butonul de pe bridge-ul Hue, apoi trimite în cel mult 30 de secunde."
+        "description": "Trimite ca să aștepți din nou apăsarea butonului."
       },
       "area": {
         "title": "Zonă de divertisment",
@@ -47,8 +50,7 @@
         }
       },
       "reauth_hue": {
-        "title": "Bridge Hue",
-        "description": "Bridge-ul a respins cheia salvată. Apasă butonul de pe bridge-ul Hue, apoi trimite în cel mult 30 de secunde."
+        "title": "Bridge Hue"
       },
       "reauth_cert": {
         "title": "Certificatul bridge-ului Hue",
@@ -63,11 +65,14 @@
         }
       }
     },
+    "progress": {
+      "press_button": "{image}\n\nApasă butonul rotund de pe bridge-ul Hue. Configurarea continuă singură după apăsare (așteaptă cel mult 2 minute)."
+    },
     "error": {
       "tv_unreachable": "Televizorul nu a putut fi contactat sau asocierea nu a putut începe.",
       "bad_pin": "Asocierea a eșuat (PIN greșit sau expirat). Revino și începe din nou.",
       "hue_unreachable": "Bridge-ul Hue nu a putut fi contactat.",
-      "link_button": "Butonul bridge-ului nu a fost apăsat. Apasă-l și trimite din nou.",
+      "link_button": "Butonul bridge-ului nu a fost apăsat la timp.",
       "no_tv": "Alege un televizor din listă sau scrie adresa lui IP.",
       "no_bridge": "Alege un bridge Hue din listă sau scrie adresa lui IP.",
       "tv_not_found": "Niciun televizor Philips compatibil nu răspunde la această adresă. Pornește televizorul și verifică adresa.",

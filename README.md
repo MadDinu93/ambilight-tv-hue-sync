@@ -83,7 +83,7 @@ Copy `custom_components/ambilight_hue_stream` into your Home Assistant `config/c
 
    Discovery uses mDNS and a few unauthenticated requests on your local network (the TV's `/6/system` and the bridge's `/api/config`);
    nothing is sent to the internet. A TV that answers JointSpace but is not supported (for example only on HTTP port 1925) is listed with the reason.
-3. Press the **link button** on the Hue bridge and submit within 30 seconds.
+3. Press the **link button** on the Hue bridge. The setup notices it and continues by itself (it waits up to 2 minutes).
 4. Pick the **Entertainment area** to stream to. Position the lights in that area with the Hue app
    (the panel shows their positions and uses them to decide what each light follows).
 5. Open **Ambilight TV + Hue Sync** in the sidebar, choose a preset and press **Start**.

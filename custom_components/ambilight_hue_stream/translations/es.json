@@ -21,8 +21,11 @@
         }
       },
       "hue_link": {
+        "title": "Puente Hue"
+      },
+      "hue_link_retry": {
         "title": "Puente Hue",
-        "description": "Pulsa el botón del puente Hue y envía antes de que pasen 30 segundos."
+        "description": "Envía para volver a esperar el botón."
       },
       "area": {
         "title": "Área de entretenimiento",
@@ -47,8 +50,7 @@
         }
       },
       "reauth_hue": {
-        "title": "Puente Hue",
-        "description": "El puente rechazó la clave guardada. Pulsa el botón del puente Hue y envía antes de que pasen 30 segundos."
+        "title": "Puente Hue"
       },
       "reauth_cert": {
         "title": "Certificado del puente Hue",
@@ -63,11 +65,14 @@
         }
       }
     },
+    "progress": {
+      "press_button": "{image}\n\nPulsa el botón redondo del puente Hue. Después la configuración continúa sola (espera hasta 2 minutos)."
+    },
     "error": {
       "tv_unreachable": "No se pudo conectar con el televisor ni iniciar el emparejamiento.",
       "bad_pin": "Error de emparejamiento (PIN incorrecto o caducado). Vuelve atrás y empieza de nuevo.",
       "hue_unreachable": "No se pudo conectar con el puente Hue.",
-      "link_button": "No se pulsó el botón del puente. Púlsalo y envía de nuevo.",
+      "link_button": "No se pulsó el botón del puente a tiempo.",
       "no_tv": "Elige un televisor de la lista o escribe su dirección IP.",
       "no_bridge": "Elige un puente Hue de la lista o escribe su dirección IP.",
       "tv_not_found": "Ningún televisor Philips compatible responde en esta dirección. Enciende el televisor y revisa la dirección.",

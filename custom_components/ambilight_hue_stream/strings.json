@@ -21,8 +21,11 @@
         }
       },
       "hue_link": {
+        "title": "Hue bridge"
+      },
+      "hue_link_retry": {
         "title": "Hue bridge",
-        "description": "Press the link button on the Hue bridge, then submit within 30 seconds."
+        "description": "Submit to wait for the button again."
       },
       "area": {
         "title": "Entertainment area",
@@ -47,8 +50,7 @@
         }
       },
       "reauth_hue": {
-        "title": "Hue bridge",
-        "description": "The bridge rejected the saved key. Press the link button on the Hue bridge, then submit within 30 seconds."
+        "title": "Hue bridge"
       },
       "reauth_cert": {
         "title": "Hue bridge certificate",
@@ -63,11 +65,14 @@
         }
       }
     },
+    "progress": {
+      "press_button": "{image}\n\nPress the round link button on top of the Hue bridge. This continues by itself once the button is pressed (waiting up to 2 minutes)."
+    },
     "error": {
       "tv_unreachable": "Could not reach the TV or start pairing.",
       "bad_pin": "Pairing failed (wrong or expired PIN). Go back and start again.",
       "hue_unreachable": "Could not reach the Hue bridge.",
-      "link_button": "Link button not pressed. Press it and submit again.",
+      "link_button": "The link button was not pressed in time.",
       "no_tv": "Choose a TV from the list or type its IP address.",
       "no_bridge": "Choose a Hue bridge from the list or type its IP address.",
       "tv_not_found": "No compatible Philips TV answers at this address. Switch the TV on and check the address.",

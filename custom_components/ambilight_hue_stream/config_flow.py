@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -13,7 +14,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResu
 from homeassistant.core import callback
 from homeassistant.helpers.selector import SelectOptionDict, SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
-from . import api, discovery, hue_http
+from . import api, async_serve_frontend, discovery, hue_http
 from .const import (
     AUTO_HDMI,
     AUTO_OFF,
@@ -32,6 +33,7 @@ from .const import (
     OPT_AUTO,
     OPT_PRESET_PREFIX,
     SOURCE_KEYS,
+    STATIC_URL,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -41,6 +43,10 @@ CONF_TV_CHOICE = "tv_choice"
 CONF_HUE_CHOICE = "hue_choice"
 CONF_RESCAN = "rescan"
 
+# Waiting for the link button of the Hue bridge
+LINK_POLL_S = 2
+LINK_WAIT_S = 120
+LINK_MAX_FAILURES = 3  # requests in a row that got no answer
 
 NO_PRESET = "none"
 
@@ -59,6 +65,10 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
         self._areas: dict[str, str] = {}
         self._found: dict[str, list[dict]] | None = None  # autodiscovered devices, filled on first display
         self._last: dict[str, Any] = {}  # what the user entered last, to refill the form after an error
+        self._link_task: asyncio.Task | None = None  # waits for the bridge's link button
+        self._link_data: dict[str, Any] = {}  # the key and certificate it got
+        self._link_error: str | None = None
+        self._link_step = "hue_link"  # the step to go back to for another try
 
     async def _discover(self) -> None:
         try:
@@ -145,35 +155,70 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_hue_link()
         return self.async_show_form(step_id="tv_pin", data_schema=vol.Schema({vol.Required("pin"): str}), errors=errors)
 
-    async def _register_hue(self, host: str) -> tuple[dict | None, str | None]:
-        """Link to the bridge (the button must have been pressed) and remember its certificate.
-
-        Returns the new entry data, or None and the error to show.
-        """
+    async def _wait_for_button(self, host: str) -> str | None:
+        """Ask the bridge for a key until its link button is pressed. Returns the error to show, or None when linked."""
         try:
             fingerprint = await self.hass.async_add_executor_job(hue_http.fetch_fingerprint, host)
-            key = await self.hass.async_add_executor_job(api.hue_register, host, fingerprint)
-        except (api.ApiError, requests.RequestException, OSError) as exc:
-            _LOGGER.warning("Hue registration failed: %s", exc)
-            return None, "hue_unreachable"
-        if key is None:
-            return None, "link_button"
-        return {
-            CONF_HUE_USER: key["username"],
-            CONF_HUE_CLIENTKEY: key["clientkey"],
-            CONF_HUE_APPID: key["appid"],
-            CONF_HUE_CERT: fingerprint,
-        }, None
+        except OSError as exc:
+            _LOGGER.warning("Could not reach the Hue bridge: %s", exc)
+            return "hue_unreachable"
+        failures = 0
+        deadline = self.hass.loop.time() + LINK_WAIT_S
+        while self.hass.loop.time() < deadline:
+            try:
+                key = await self.hass.async_add_executor_job(api.hue_register, host, fingerprint)
+            except api.ApiError as exc:
+                _LOGGER.warning("Hue registration failed: %s", exc)
+                return "hue_unreachable"
+            except (requests.RequestException, OSError) as exc:
+                failures += 1  # one lost request should not end the wait
+                if failures >= LINK_MAX_FAILURES:
+                    _LOGGER.warning("Hue registration failed: %s", exc)
+                    return "hue_unreachable"
+                key = None
+            else:
+                failures = 0
+            if key:
+                self._link_data = {
+                    CONF_HUE_USER: key["username"],
+                    CONF_HUE_CLIENTKEY: key["clientkey"],
+                    CONF_HUE_APPID: key["appid"],
+                    CONF_HUE_CERT: fingerprint,
+                }
+                return None
+            await asyncio.sleep(LINK_POLL_S)
+        return "link_button"
+
+    async def _link_progress(self, step_id: str, next_step_id: str) -> ConfigFlowResult:
+        """Show "press the button" and go on to `next_step_id` by itself once it was pressed."""
+        if self._link_task is None:
+            await async_serve_frontend(self.hass)
+            self._link_task = self.hass.async_create_task(self._wait_for_button(self._data[CONF_HUE_HOST]))
+        if not self._link_task.done():
+            return self.async_show_progress(
+                step_id=step_id,
+                progress_action="press_button",
+                description_placeholders={"image": f"![]({STATIC_URL}/press-button.svg)"},
+                progress_task=self._link_task,
+            )
+        self._link_error = self._link_task.result()
+        self._link_task = None
+        if self._link_error:
+            self._link_step = step_id
+            return self.async_show_progress_done(next_step_id="hue_link_retry")
+        self._data.update(self._link_data)
+        return self.async_show_progress_done(next_step_id=next_step_id)
 
     async def async_step_hue_link(self, user_input=None) -> ConfigFlowResult:
-        errors = {}
+        return await self._link_progress("hue_link", "area")
+
+    async def async_step_hue_link_retry(self, user_input=None) -> ConfigFlowResult:
+        """The button was not pressed in time, or the bridge did not answer: submitting waits again."""
         if user_input is not None:
-            data, error = await self._register_hue(self._data[CONF_HUE_HOST])
-            if data:
-                self._data.update(data)
-                return await self.async_step_area()
-            errors["base"] = error
-        return self.async_show_form(step_id="hue_link", data_schema=vol.Schema({}), errors=errors)
+            return await getattr(self, f"async_step_{self._link_step}")()
+        return self.async_show_form(
+            step_id="hue_link_retry", data_schema=vol.Schema({}), errors={"base": self._link_error}
+        )
 
     async def async_step_area(self, user_input=None) -> ConfigFlowResult:
         if user_input is not None:
@@ -229,13 +274,10 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_form(step_id="reauth_tv", data_schema=vol.Schema({vol.Required("pin"): str}), errors=errors)
 
     async def async_step_reauth_hue(self, user_input=None) -> ConfigFlowResult:
-        errors = {}
-        if user_input is not None:
-            data, error = await self._register_hue(self._data[CONF_HUE_HOST])
-            if data:
-                return self.async_update_reload_and_abort(self._reauth_entry, data_updates=data)
-            errors["base"] = error
-        return self.async_show_form(step_id="reauth_hue", data_schema=vol.Schema({}), errors=errors)
+        return await self._link_progress("reauth_hue", "reauth_hue_done")
+
+    async def async_step_reauth_hue_done(self, user_input=None) -> ConfigFlowResult:
+        return self.async_update_reload_and_abort(self._reauth_entry, data_updates=self._link_data)
 
     async def async_step_reauth_cert(self, user_input=None) -> ConfigFlowResult:
         host = self._data[CONF_HUE_HOST]

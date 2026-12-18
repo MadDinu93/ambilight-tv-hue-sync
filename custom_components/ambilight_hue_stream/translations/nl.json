@@ -21,8 +21,11 @@
         }
       },
       "hue_link": {
+        "title": "Hue Bridge"
+      },
+      "hue_link_retry": {
         "title": "Hue Bridge",
-        "description": "Druk op de linkknop van de Hue Bridge en verzend binnen 30 seconden."
+        "description": "Verzend om opnieuw op de knop te wachten."
       },
       "area": {
         "title": "Entertainmentzone",
@@ -47,8 +50,7 @@
         }
       },
       "reauth_hue": {
-        "title": "Hue Bridge",
-        "description": "De bridge heeft de opgeslagen sleutel geweigerd. Druk op de linkknop van de Hue Bridge en verzend binnen 30 seconden."
+        "title": "Hue Bridge"
       },
       "reauth_cert": {
         "title": "Certificaat van de Hue Bridge",
@@ -63,11 +65,14 @@
         }
       }
     },
+    "progress": {
+      "press_button": "{image}\n\nDruk op de ronde linkknop van de Hue Bridge. Daarna gaat het vanzelf verder (wacht maximaal 2 minuten)."
+    },
     "error": {
       "tv_unreachable": "De tv is niet bereikbaar of het koppelen kon niet starten.",
       "bad_pin": "Koppelen mislukt (verkeerde of verlopen pincode). Ga terug en begin opnieuw.",
       "hue_unreachable": "De Hue Bridge is niet bereikbaar.",
-      "link_button": "Linkknop niet ingedrukt. Druk erop en verzend opnieuw.",
+      "link_button": "De linkknop is niet op tijd ingedrukt.",
       "no_tv": "Kies een tv uit de lijst of typ het IP-adres.",
       "no_bridge": "Kies een Hue Bridge uit de lijst of typ het IP-adres.",
       "tv_not_found": "Op dit adres antwoordt geen compatibele Philips-tv. Zet de tv aan en controleer het adres.",

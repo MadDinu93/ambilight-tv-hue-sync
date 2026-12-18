@@ -21,8 +21,11 @@
         }
       },
       "hue_link": {
+        "title": "Hue Bridge"
+      },
+      "hue_link_retry": {
         "title": "Hue Bridge",
-        "description": "Drücke die Link-Taste an der Hue Bridge und sende dann innerhalb von 30 Sekunden ab."
+        "description": "Sende ab, um erneut auf die Taste zu warten."
       },
       "area": {
         "title": "Entertainment-Bereich",
@@ -47,8 +50,7 @@
         }
       },
       "reauth_hue": {
-        "title": "Hue Bridge",
-        "description": "Die Bridge hat den gespeicherten Schlüssel abgelehnt. Drücke die Link-Taste an der Hue Bridge und sende dann innerhalb von 30 Sekunden ab."
+        "title": "Hue Bridge"
       },
       "reauth_cert": {
         "title": "Zertifikat der Hue Bridge",
@@ -63,11 +65,14 @@
         }
       }
     },
+    "progress": {
+      "press_button": "{image}\n\nDrücke die runde Link-Taste an der Hue Bridge. Danach geht es automatisch weiter (Wartezeit bis zu 2 Minuten)."
+    },
     "error": {
       "tv_unreachable": "Der Fernseher ist nicht erreichbar oder die Kopplung konnte nicht gestartet werden.",
       "bad_pin": "Kopplung fehlgeschlagen (falscher oder abgelaufener PIN). Gehe zurück und beginne von vorn.",
       "hue_unreachable": "Die Hue Bridge ist nicht erreichbar.",
-      "link_button": "Link-Taste nicht gedrückt. Drücke sie und sende erneut ab.",
+      "link_button": "Die Link-Taste wurde nicht rechtzeitig gedrückt.",
       "no_tv": "Wähle einen Fernseher aus der Liste oder gib seine IP-Adresse ein.",
       "no_bridge": "Wähle eine Hue Bridge aus der Liste oder gib ihre IP-Adresse ein.",
       "tv_not_found": "Unter dieser Adresse antwortet kein kompatibler Philips-Fernseher. Schalte den Fernseher ein und prüfe die Adresse.",

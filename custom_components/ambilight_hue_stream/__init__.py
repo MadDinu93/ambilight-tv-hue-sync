@@ -34,11 +34,19 @@ def _panel_stamp() -> int:
     except OSError:
         return 0
 
-async def async_setup(hass: HomeAssistant, config: dict) -> bool:
-    websocket.async_register(hass)
+async def async_serve_frontend(hass: HomeAssistant) -> None:
+    """Serve the panel and the setup picture. Also called by the config flow, which on a first install runs before setup."""
+    if hass.data.get(f"{DOMAIN}_static"):
+        return
+    hass.data[f"{DOMAIN}_static"] = True
     await hass.http.async_register_static_paths(
         [StaticPathConfig(STATIC_URL, str(Path(__file__).parent / "frontend"), cache_headers=False)]
     )
+
+
+async def async_setup(hass: HomeAssistant, config: dict) -> bool:
+    websocket.async_register(hass)
+    await async_serve_frontend(hass)
 
     async def activate_preset(call: ServiceCall) -> None:
         wanted = call.data["preset"]

@@ -21,8 +21,11 @@
         }
       },
       "hue_link": {
+        "title": "Pont Hue"
+      },
+      "hue_link_retry": {
         "title": "Pont Hue",
-        "description": "Appuyez sur le bouton du pont Hue, puis envoyez dans les 30 secondes."
+        "description": "Envoyez pour attendre à nouveau le bouton."
       },
       "area": {
         "title": "Zone de divertissement",
@@ -47,8 +50,7 @@
         }
       },
       "reauth_hue": {
-        "title": "Pont Hue",
-        "description": "Le pont a refusé la clé enregistrée. Appuyez sur le bouton du pont Hue, puis envoyez dans les 30 secondes."
+        "title": "Pont Hue"
       },
       "reauth_cert": {
         "title": "Certificat du pont Hue",
@@ -63,11 +65,14 @@
         }
       }
     },
+    "progress": {
+      "press_button": "{image}\n\nAppuyez sur le bouton rond du pont Hue. La configuration continue ensuite toute seule (attente de 2 minutes maximum)."
+    },
     "error": {
       "tv_unreachable": "Impossible de joindre le téléviseur ou de lancer l'association.",
       "bad_pin": "Échec de l'association (PIN erroné ou expiré). Revenez en arrière et recommencez.",
       "hue_unreachable": "Impossible de joindre le pont Hue.",
-      "link_button": "Bouton du pont non pressé. Appuyez dessus et envoyez à nouveau.",
+      "link_button": "Le bouton du pont n'a pas été pressé à temps.",
       "no_tv": "Choisissez un téléviseur dans la liste ou saisissez son adresse IP.",
       "no_bridge": "Choisissez un pont Hue dans la liste ou saisissez son adresse IP.",
       "tv_not_found": "Aucun téléviseur Philips compatible ne répond à cette adresse. Allumez le téléviseur et vérifiez l'adresse.",

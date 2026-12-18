@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 200" width="240" height="200" role="img" aria-label="A finger pressing the round button on the Hue bridge">
+  <style>
+    .pulse { transform-origin: 108px 100px; animation: pulse 1.8s ease-out infinite; }
+    @keyframes pulse { from { transform: scale(1); opacity: .9 } to { transform: scale(1.7); opacity: 0 } }
+    @media (prefers-reduced-motion: reduce) { .pulse { animation: none } }
+  </style>
+  <rect width="240" height="200" rx="16" fill="#1f2933"/>
+  <rect x="32" y="22" width="152" height="152" rx="26" fill="#f5f7fa"/>
+  <g fill="#03a9f4">
+    <circle cx="84" cy="46" r="5"/><circle cx="108" cy="46" r="5"/><circle cx="132" cy="46" r="5"/>
+  </g>
+  <circle class="pulse" cx="108" cy="100" r="28" fill="none" stroke="#03a9f4" stroke-width="4"/>
+  <circle cx="108" cy="100" r="28" fill="#fff" stroke="#1f2933" stroke-width="6"/>
+  <g transform="translate(108 98) rotate(-38)" fill="#ffd9b8" stroke="#1f2933" stroke-width="5" stroke-linejoin="round" stroke-linecap="round">
+    <path d="M-10 10a10 10 0 0 1 20 0v38a9.500 9.500 0 0 1 19 2v3a9 9 0 0 1 18 3v4a8.500 8.500 0 0 1 17 3v27c0 22-12 36-32 36H12c-12 0-19-6-25-16l-21-34c-6-10 6-19 14-11l10 10z"/>
+    <path d="M10 48v16M29 53v13M47 60v10" fill="none" stroke-width="4"/>
+  </g>
+</svg>

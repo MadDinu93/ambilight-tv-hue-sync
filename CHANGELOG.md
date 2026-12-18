@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.10.1
+
+### Improved
+
+- **Setup continues by itself when you press the link button on the Hue bridge**: there is no need to submit within 30 seconds any more, and a picture shows which button to press. The same goes for linking the bridge again in a repair.
+
 ## 0.10.0
 
 This release includes everything since 0.5.7. Restart Home Assistant after updating.
