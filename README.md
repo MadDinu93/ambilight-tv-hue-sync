@@ -64,9 +64,8 @@ Tuning sliders and the light positions on a 16:9 screen:
 
 ### Home Assistant Marketplace / HACS
 
-1. Open the **Marketplace** (HACS on older Home Assistant versions), add a **custom repository**:
-   `https://github.com/MadDinu93/ambilight-tv-hue-sync` (type *Integration*).
-2. Install **Ambilight TV + Hue Sync** and restart Home Assistant.
+1. Open the **Marketplace** (HACS on older Home Assistant versions) and search for **Ambilight TV + Hue Sync**.
+2. Download it and restart Home Assistant.
 
 ### Manual
 
