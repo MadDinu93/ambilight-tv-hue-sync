@@ -4,7 +4,8 @@
   "after_dependencies": [
     "zeroconf",
     "scene",
-    "light"
+    "light",
+    "matter"
   ],
   "codeowners": [
     "@MadDinu93"
