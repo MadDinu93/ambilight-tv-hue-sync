@@ -1,0 +1,197 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ambilight TV + Hue Sync",
+        "description": "Kies de Philips-tv en de Hue Bridge die je wilt gebruiken. Apparaten die in je netwerk zijn gevonden (zet de tv eerst aan):\n\n**Tv's**\n\n{tv_table}\n\n**Hue Bridges**\n\n{bridge_table}\n\nKies hieronder een apparaat of typ een adres (een getypt adres gaat voor op de selectie). Android- / Google TV-modellen worden ondersteund; TitanOS-tv's zijn niet getest. Na het verzenden verschijnt er een pincode op de tv.",
+        "data": {
+          "tv_choice": "Tv",
+          "tv_host": "IP-adres van de tv (optioneel, gaat voor op de selectie)",
+          "hue_choice": "Hue Bridge",
+          "hue_host": "IP-adres van de Hue Bridge (optioneel, gaat voor op de selectie)",
+          "adb_source": "Sensor voor de tv-bron via ADB (de tv vraagt één keer toestemming voor foutopsporing)",
+          "rescan": "Netwerk opnieuw scannen (aanvinken en verzenden)"
+        }
+      },
+      "tv_pin": {
+        "title": "Koppelen met de tv",
+        "description": "Voer de pincode in die op de tv wordt getoond.",
+        "data": {
+          "pin": "Pincode"
+        }
+      },
+      "hue_link": {
+        "title": "Hue Bridge",
+        "description": "Druk op de linkknop van de Hue Bridge en verzend binnen 30 seconden."
+      },
+      "area": {
+        "title": "Entertainmentzone",
+        "data": {
+          "entertainment_id": "Entertainmentzone"
+        }
+      },
+      "reauth": {
+        "title": "Opnieuw koppelen",
+        "description": "De tv of de Hue Bridge accepteert Ambilight TV + Hue Sync niet meer. Kies wat je opnieuw wilt instellen.",
+        "menu_options": {
+          "reauth_tv": "Opnieuw koppelen met de tv (pincode)",
+          "reauth_hue": "Hue Bridge opnieuw verbinden (knop)",
+          "reauth_cert": "Het nieuwe certificaat van de Hue Bridge vertrouwen"
+        }
+      },
+      "reauth_tv": {
+        "title": "Koppelen met de tv",
+        "description": "De tv heeft de opgeslagen koppeling geweigerd. Voer de pincode in die de tv nu toont.",
+        "data": {
+          "pin": "Pincode"
+        }
+      },
+      "reauth_hue": {
+        "title": "Hue Bridge",
+        "description": "De bridge heeft de opgeslagen sleutel geweigerd. Druk op de linkknop van de Hue Bridge en verzend binnen 30 seconden."
+      },
+      "reauth_cert": {
+        "title": "Certificaat van de Hue Bridge",
+        "description": "De Hue Bridge toont nu een ander certificaat dan het certificaat dat bij de installatie is opgeslagen. Dat is normaal na een firmware-update of reset van de bridge, maar het kan ook betekenen dat iets in je netwerk zich voordoet als de bridge. Vertrouw het nieuwe certificaat alleen als je de wijziging verwachtte.\n\nVingerafdruk van het nieuwe certificaat (SHA-256, begin): {fingerprint}"
+      },
+      "reconfigure": {
+        "title": "Adressen wijzigen",
+        "description": "Voer de nieuwe IP-adressen van de tv en de Hue Bridge in. Beide worden gecontroleerd voordat ze worden opgeslagen.",
+        "data": {
+          "tv_host": "IP-adres van de tv",
+          "hue_host": "IP-adres van de Hue Bridge"
+        }
+      }
+    },
+    "error": {
+      "tv_unreachable": "De tv is niet bereikbaar of het koppelen kon niet starten.",
+      "bad_pin": "Koppelen mislukt (verkeerde of verlopen pincode). Ga terug en begin opnieuw.",
+      "hue_unreachable": "De Hue Bridge is niet bereikbaar.",
+      "link_button": "Linkknop niet ingedrukt. Druk erop en verzend opnieuw.",
+      "no_tv": "Kies een tv uit de lijst of typ het IP-adres.",
+      "no_bridge": "Kies een Hue Bridge uit de lijst of typ het IP-adres.",
+      "tv_not_found": "Op dit adres antwoordt geen compatibele Philips-tv. Zet de tv aan en controleer het adres.",
+      "bridge_not_found": "Op dit adres antwoordt geen compatibele Hue Bridge."
+    },
+    "abort": {
+      "already_configured": "Deze tv en entertainmentzone zijn al ingesteld.",
+      "no_areas": "De bridge heeft geen entertainmentzones. Maak er eerst een in de Hue-app.",
+      "reauth_successful": "De koppeling is vernieuwd.",
+      "reconfigure_successful": "De adressen zijn bijgewerkt."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ambilight TV + Hue Sync",
+        "description": "Start en stop de synchronisatie automatisch en kies een preset per tv-ingang. De ingang wordt via ADB uitgelezen, dus hiervoor moet de sensor voor de tv-bron (ADB) aanstaan.",
+        "data": {
+          "auto_mode": "Automatisch starten en stoppen",
+          "preset_hdmi1": "Preset voor HDMI 1",
+          "preset_hdmi2": "Preset voor HDMI 2",
+          "preset_hdmi3": "Preset voor HDMI 3",
+          "preset_hdmi4": "Preset voor HDMI 4",
+          "preset_app": "Preset voor apps (Google TV-startscherm, streamingapps)",
+          "preset_other": "Preset voor andere ingangen (bijvoorbeeld de tv-tuner)"
+        }
+      }
+    }
+  },
+  "selector": {
+    "auto_mode": {
+      "options": {
+        "off": "Uit (met de hand of met automatiseringen starten en stoppen)",
+        "tv_on": "Starten als de tv aangaat, stoppen bij stand-by",
+        "hdmi": "Starten als de tv een HDMI-ingang toont, stoppen bij stand-by of een andere ingang"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "refresh_positions": {
+        "name": "Lichtposities vernieuwen"
+      }
+    },
+    "switch": {
+      "stream": {
+        "name": "Synchronisatie"
+      }
+    },
+    "select": {
+      "preset": {
+        "name": "Preset"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Maximale helderheid"
+      }
+    },
+    "binary_sensor": {
+      "tv_reachable": {
+        "name": "Tv bereikbaar"
+      }
+    },
+    "sensor": {
+      "tv_source": {
+        "name": "Tv-bron"
+      },
+      "tv_color": {
+        "name": "Tv-kleur"
+      },
+      "stream_status": {
+        "name": "Synchronisatiestatus",
+        "state": {
+          "streaming": "Actief",
+          "reconnecting": "Opnieuw verbinden",
+          "stopped": "Gestopt",
+          "error": "Fout"
+        }
+      },
+      "tv_read_latency": {
+        "name": "Latentie tv-uitlezing"
+      },
+      "tv_read_rate": {
+        "name": "Tv-uitlezingen per seconde"
+      }
+    }
+  },
+  "services": {
+    "activate_preset": {
+      "name": "Preset activeren",
+      "description": "Wisselt het preset van Ambilight TV + Hue Sync (op naam of id).",
+      "fields": {
+        "preset": {
+          "name": "Preset",
+          "description": "Naam van het preset, bijvoorbeeld Game"
+        }
+      }
+    },
+    "start": {
+      "name": "Synchronisatie starten",
+      "description": "Begint de Ambilight-kleuren van de tv naar de Hue-lampen te sturen."
+    },
+    "stop": {
+      "name": "Synchronisatie stoppen",
+      "description": "Stopt het streamen en zet de lampen terug zoals ze waren."
+    },
+    "set_preset_value": {
+      "name": "Presetwaarde instellen",
+      "description": "Wijzigt één instelling van een preset, bijvoorbeeld de maximale helderheid. De wijziging wordt opgeslagen.",
+      "fields": {
+        "preset": {
+          "name": "Preset",
+          "description": "Naam of id van het preset. Het actieve preset als dit leeg blijft."
+        },
+        "key": {
+          "name": "Instelling",
+          "description": "Welke instelling wordt gewijzigd."
+        },
+        "value": {
+          "name": "Waarde",
+          "description": "De nieuwe waarde. Deze blijft binnen het bereik dat de instelling toestaat."
+        }
+      }
+    }
+  }
+}

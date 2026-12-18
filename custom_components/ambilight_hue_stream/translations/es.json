@@ -1,0 +1,197 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ambilight TV + Hue Sync",
+        "description": "Elige el televisor Philips y el puente Hue que quieres usar. Dispositivos encontrados en tu red (enciende primero el televisor):\n\n**Televisores**\n\n{tv_table}\n\n**Puentes Hue**\n\n{bridge_table}\n\nElige uno abajo o escribe una dirección (una dirección escrita tiene prioridad sobre la selección). Se admiten televisores Android / Google TV; los televisores con TitanOS no se han probado. Tras enviar, aparecerá un PIN en el televisor.",
+        "data": {
+          "tv_choice": "Televisor",
+          "tv_host": "Dirección IP del televisor (opcional, tiene prioridad sobre la selección)",
+          "hue_choice": "Puente Hue",
+          "hue_host": "Dirección IP del puente Hue (opcional, tiene prioridad sobre la selección)",
+          "adb_source": "Sensor de la fuente de TV mediante ADB (el televisor pide una vez permiso para depurar)",
+          "rescan": "Volver a escanear la red (marca y envía)"
+        }
+      },
+      "tv_pin": {
+        "title": "Emparejamiento con el televisor",
+        "description": "Introduce el PIN que muestra el televisor.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "hue_link": {
+        "title": "Puente Hue",
+        "description": "Pulsa el botón del puente Hue y envía antes de que pasen 30 segundos."
+      },
+      "area": {
+        "title": "Área de entretenimiento",
+        "data": {
+          "entertainment_id": "Área de entretenimiento"
+        }
+      },
+      "reauth": {
+        "title": "Volver a emparejar",
+        "description": "El televisor o el puente Hue ya no aceptan Ambilight TV + Hue Sync. Elige qué quieres configurar de nuevo.",
+        "menu_options": {
+          "reauth_tv": "Volver a emparejar con el televisor (PIN)",
+          "reauth_hue": "Volver a vincular el puente Hue (botón)",
+          "reauth_cert": "Confiar en el nuevo certificado del puente Hue"
+        }
+      },
+      "reauth_tv": {
+        "title": "Emparejamiento con el televisor",
+        "description": "El televisor rechazó el emparejamiento guardado. Introduce el PIN que muestra ahora.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "reauth_hue": {
+        "title": "Puente Hue",
+        "description": "El puente rechazó la clave guardada. Pulsa el botón del puente Hue y envía antes de que pasen 30 segundos."
+      },
+      "reauth_cert": {
+        "title": "Certificado del puente Hue",
+        "description": "El puente Hue muestra ahora un certificado distinto del guardado al configurar la integración. Es normal tras actualizar el firmware o restablecer el puente, pero también puede significar que algo de tu red se hace pasar por el puente. Confía en el nuevo certificado solo si esperabas el cambio.\n\nHuella del nuevo certificado (SHA-256, inicio): {fingerprint}"
+      },
+      "reconfigure": {
+        "title": "Cambiar las direcciones",
+        "description": "Introduce las nuevas direcciones IP del televisor y del puente Hue. Se comprueban las dos antes de guardarlas.",
+        "data": {
+          "tv_host": "Dirección IP del televisor",
+          "hue_host": "Dirección IP del puente Hue"
+        }
+      }
+    },
+    "error": {
+      "tv_unreachable": "No se pudo conectar con el televisor ni iniciar el emparejamiento.",
+      "bad_pin": "Error de emparejamiento (PIN incorrecto o caducado). Vuelve atrás y empieza de nuevo.",
+      "hue_unreachable": "No se pudo conectar con el puente Hue.",
+      "link_button": "No se pulsó el botón del puente. Púlsalo y envía de nuevo.",
+      "no_tv": "Elige un televisor de la lista o escribe su dirección IP.",
+      "no_bridge": "Elige un puente Hue de la lista o escribe su dirección IP.",
+      "tv_not_found": "Ningún televisor Philips compatible responde en esta dirección. Enciende el televisor y revisa la dirección.",
+      "bridge_not_found": "Ningún puente Hue compatible responde en esta dirección."
+    },
+    "abort": {
+      "already_configured": "Este televisor y esta área de entretenimiento ya están configurados.",
+      "no_areas": "El puente no tiene áreas de entretenimiento. Crea una primero en la aplicación Hue.",
+      "reauth_successful": "Se renovó el emparejamiento.",
+      "reconfigure_successful": "Se actualizaron las direcciones."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ambilight TV + Hue Sync",
+        "description": "Inicia y detén la sincronización automáticamente y elige un preajuste para cada entrada del televisor. La entrada se lee mediante ADB, así que estas opciones necesitan el sensor de la fuente de TV (ADB) activado.",
+        "data": {
+          "auto_mode": "Inicio y parada automáticos",
+          "preset_hdmi1": "Preajuste para HDMI 1",
+          "preset_hdmi2": "Preajuste para HDMI 2",
+          "preset_hdmi3": "Preajuste para HDMI 3",
+          "preset_hdmi4": "Preajuste para HDMI 4",
+          "preset_app": "Preajuste para aplicaciones (inicio de Google TV, apps de streaming)",
+          "preset_other": "Preajuste para otras entradas (por ejemplo el sintonizador de TV)"
+        }
+      }
+    }
+  },
+  "selector": {
+    "auto_mode": {
+      "options": {
+        "off": "Desactivado (iniciar y detener a mano o con automatizaciones)",
+        "tv_on": "Iniciar al encender el televisor, detener en espera",
+        "hdmi": "Iniciar cuando el televisor muestre una entrada HDMI, detener en espera o con otra entrada"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "refresh_positions": {
+        "name": "Actualizar posiciones de las luces"
+      }
+    },
+    "switch": {
+      "stream": {
+        "name": "Sincronización"
+      }
+    },
+    "select": {
+      "preset": {
+        "name": "Preajuste"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Brillo máximo"
+      }
+    },
+    "binary_sensor": {
+      "tv_reachable": {
+        "name": "Televisor accesible"
+      }
+    },
+    "sensor": {
+      "tv_source": {
+        "name": "Fuente de TV"
+      },
+      "tv_color": {
+        "name": "Color de la TV"
+      },
+      "stream_status": {
+        "name": "Estado de la sincronización",
+        "state": {
+          "streaming": "En marcha",
+          "reconnecting": "Reconectando",
+          "stopped": "Detenida",
+          "error": "Error"
+        }
+      },
+      "tv_read_latency": {
+        "name": "Latencia de lectura de la TV"
+      },
+      "tv_read_rate": {
+        "name": "Lecturas de la TV por segundo"
+      }
+    }
+  },
+  "services": {
+    "activate_preset": {
+      "name": "Activar un preajuste",
+      "description": "Cambia el preajuste de Ambilight TV + Hue Sync (por nombre o id).",
+      "fields": {
+        "preset": {
+          "name": "Preajuste",
+          "description": "Nombre del preajuste, por ejemplo Game"
+        }
+      }
+    },
+    "start": {
+      "name": "Iniciar la sincronización",
+      "description": "Empieza a enviar los colores Ambilight del televisor a las luces Hue."
+    },
+    "stop": {
+      "name": "Detener la sincronización",
+      "description": "Detiene la transmisión y deja las luces como estaban."
+    },
+    "set_preset_value": {
+      "name": "Establecer un valor de preajuste",
+      "description": "Cambia un ajuste de un preajuste, por ejemplo el brillo máximo. El cambio se guarda.",
+      "fields": {
+        "preset": {
+          "name": "Preajuste",
+          "description": "Nombre o id del preajuste. El preajuste activo si se deja vacío."
+        },
+        "key": {
+          "name": "Ajuste",
+          "description": "Qué ajuste se cambia."
+        },
+        "value": {
+          "name": "Valor",
+          "description": "El nuevo valor. Se mantiene dentro del rango que permite el ajuste."
+        }
+      }
+    }
+  }
+}

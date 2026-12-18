@@ -5,3 +5,39 @@ activate_preset:
       example: Game
       selector:
         text:
+
+start:
+
+stop:
+
+set_preset_value:
+  fields:
+    preset:
+      required: false
+      example: Movie
+      selector:
+        text:
+    key:
+      required: true
+      example: brightness
+      selector:
+        select:
+          mode: dropdown
+          options:
+            - brightness
+            - gain
+            - curve
+            - min_brightness
+            - saturation
+            - smoothing_color
+            - smoothing_brightness
+            - spread
+            - zone_count
+            - native_delay
+    value:
+      required: true
+      example: 80
+      selector:
+        number:
+          mode: box
+          step: any

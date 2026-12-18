@@ -20,10 +20,15 @@ That removes the ~1 s lag of REST-based setups, which are limited by the bridge 
 - **Smoothing** with separate time constants for colour and brightness, or an experimental filter that mimics the TV's own.
 - **Native preset**: reproduces the look of the TV's built-in Ambilight+Hue, including an adjustable "native delay" that emulates its slower, REST-like behaviour.
 - **TV Ambilight Style** preset: follows the style selected on the TV (Standard, Cinema, Sports, Game), its Ambilight brightness and saturation.
-- Optional **non-Hue lights** per preset (any `light.*` entity), driven with a rate-limited `light.turn_on` and restored to their previous state when the stream stops.
-- Entities: a `switch` to start/stop the stream, a `select` for the active preset, sensors for the average screen colour and the active TV input, a button to refresh the light positions.
+- Optional **non-Hue lights** per preset (any `light.*` entity), driven with a rate-limited `light.turn_on` and restored to their previous state when the stream stops. Lights that cannot show colour are supported too: white-temperature lights follow the warmth of the scene, brightness-only lights its brightness, and plain on/off lights switch on bright scenes.
+- **Start and stop by themselves** (optional): when the TV turns on, or only while it shows an HDMI input, and stop on standby. Each TV input (HDMI 1 to 4, apps, other) can also **pick its own preset** automatically. Both are in *Configure* on the integration (the input is read over ADB).
+- **Presets can be shared**: export one preset or all of them as a JSON file in the panel, and import a file from someone else (imports never overwrite, and lights that do not exist in your Home Assistant are left out).
+- Entities: a `switch` to start/stop the stream, a `select` for the active preset, a `number` for the maximum brightness, sensors for the average screen colour and the active TV input, a button to refresh the light positions, and diagnostic entities (sync status, TV read latency and rate, TV reachable).
+- Survives trouble: if the Hue bridge ends the entertainment session or restarts, the stream reconnects by itself for up to two minutes. If the TV or the bridge stops accepting the integration (pairing revoked, key deleted), Home Assistant shows a **repair** that re-pairs without removing the integration, and *Reconfigure* changes the TV or bridge IP address.
+- The Hue bridge's certificate is **pinned** when the integration is set up, so a device pretending to be the bridge is refused.
+- Interface texts in English, Romanian, German, Dutch, French and Spanish (the sidebar panel is English only).
 - A built-in **connection test** (ping the TV, time the Ambilight request, probe the Hue bridge) that shows what delay to expect from your network.
-- Service `ambilight_hue_stream.activate_preset` for automations.
+- Services for automations: `activate_preset`, `start`, `stop` and `set_preset_value` (see below).
 
 ## Screenshots
 
@@ -124,7 +129,7 @@ The same TV on 2.4 GHz Wi-Fi measured roughly 280 ms ping with a 6 Mbit/s link, 
 | Min / Max brightness | The range the lights use on lit scenes. |
 | Saturation | Above 1 = more vivid, below 1 = more pastel. |
 | Ambilight on dark content | Glow kept on near-black scenes (Off / Low / Medium / High). |
-| Non-Hue lights | Extra `light.*` entities with their own position on the screen. |
+| Non-Hue lights | Extra `light.*` entities with their own position on the screen (see below). |
 
 ### Lights follow
 
@@ -133,6 +138,21 @@ The same TV on 2.4 GHz Wi-Fi measured roughly 280 ms ping with a 6 Mbit/s link, 
 - **Average of several zones on its side:** the *N* zones nearest to the light along its side.
 - **Average of the whole side:** the whole left, right, top or bottom edge.
 - **TV zones:** the TV's own 10 Ambilight zones. By default each light uses the zone closest to its position; you can pick a zone per light in the panel.
+
+### Non-Hue lights
+
+These lights get ordinary Home Assistant commands a few times per second, so they cannot be as fluid as Hue lights, which are streamed to at 50 Hz.
+Each light has its own settings:
+
+| Setting | What it does |
+|---|---|
+| Hz / Fade | Updates per second, and how long each one fades. |
+| Smoothing | Fast, Normal or Slow (calmest, with more delay). Auto depends on the type of light. |
+| Max saturation | Very saturated colours make some lights jump instead of fade. Auto limits lights that only accept xy colours (most Zigbee ones) to 80 %. |
+| Separate commands | Sends colour and brightness one after the other, for lights that pulse because they can only fade one of them at a time. Auto does this for IKEA lights on Zigbee; choose *Yes* if another light pulses. |
+
+**Auto-configure** flashes the light briefly, measures how fast it follows and fills in Hz, fade and smoothing (stop the sync first).
+Add lights one by one: a Home Assistant light *group* is treated as a single light, and *Auto* does not recognise the IKEA lights in it.
 
 ### Automations
 
@@ -143,7 +163,35 @@ data:
 ```
 
 Switch the preset by name or id, then turn `switch.ambilight_tv_hue_sync_stream` on or off
-(the exact entity id depends on the name Home Assistant registered).
+(the exact entity id depends on the name Home Assistant registered), or call the services directly:
+
+```yaml
+action: ambilight_hue_stream.start        # or .stop
+```
+
+```yaml
+action: ambilight_hue_stream.set_preset_value
+data:
+  preset: Movie        # optional, the active preset when left out
+  key: brightness      # brightness, gain, curve, min_brightness, saturation, smoothing_color, ...
+  value: 60
+```
+
+Changing presets (and importing them) needs an administrator; starting, stopping and switching presets does not.
+
+### Start and stop by themselves, a preset per input
+
+Open the integration in **Settings → Devices & services** and choose **Configure**:
+
+- *Start and stop automatically*: **Off**, **when the TV is on** (stop on standby), or **when the TV shows an HDMI input** (needs the TV source sensor over ADB).
+  It acts when the TV or the input *changes*, so a sync you stopped by hand stays stopped until then.
+- *Preset for HDMI 1 to 4, apps and other inputs*: the preset that is activated when the TV switches to that input.
+
+### When the TV or the bridge has a new address, or stops accepting the integration
+
+- **Reconfigure** (on the integration's menu) changes the TV and bridge IP addresses; both are checked first.
+- If the pairing with the TV, the Hue key, or the bridge's certificate stops being accepted, Home Assistant offers a repair that renews just that part.
+- **Download diagnostics** (same menu) gives a report for bug reports; addresses, keys and passwords are removed from it.
 
 ## How it compares
 
@@ -183,6 +231,13 @@ REST-based approaches queue up with several lights. The bridge-to-light radio ho
 - Each light's colour is computed from that ring, smoothed, tone-mapped and sent as an Entertainment frame (50 Hz) to the bridge.
 - The Native preset and the TV filter come from analysing the behaviour of one TV firmware (its zones, gain and temporal filter),
   validated against recordings of that TV. They reproduce measured behaviour; no Philips code or binaries are included.
+
+## Security notes
+
+- The Hue bridge's certificate is saved when the integration is set up (trust on first use) and every request to the bridge has to present the same one;
+  integrations added before this was introduced pin the certificate the bridge shows the first time they start. After a bridge firmware update or reset the certificate can change; Home Assistant then asks you to confirm it.
+- The TV uses a self-signed certificate and its pairing is not pinned.
+- The sidebar panel is open to every Home Assistant user to start, stop and switch presets; changing or importing presets needs an administrator.
 
 ## Known limitations
 

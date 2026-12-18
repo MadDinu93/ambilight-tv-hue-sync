@@ -1,0 +1,197 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ambilight TV + Hue Sync",
+        "description": "Choisissez le téléviseur Philips et le pont Hue à utiliser. Appareils trouvés sur votre réseau (allumez d'abord le téléviseur) :\n\n**Téléviseurs**\n\n{tv_table}\n\n**Ponts Hue**\n\n{bridge_table}\n\nChoisissez-en un ci-dessous ou saisissez une adresse (une adresse saisie remplace la sélection). Les téléviseurs Android / Google TV sont pris en charge ; les téléviseurs TitanOS n'ont pas été testés. Après l'envoi, un code PIN s'affiche sur le téléviseur.",
+        "data": {
+          "tv_choice": "Téléviseur",
+          "tv_host": "Adresse IP du téléviseur (facultatif, remplace la sélection)",
+          "hue_choice": "Pont Hue",
+          "hue_host": "Adresse IP du pont Hue (facultatif, remplace la sélection)",
+          "adb_source": "Capteur de la source TV via ADB (le téléviseur demande une fois l'autorisation de débogage)",
+          "rescan": "Analyser à nouveau le réseau (cochez puis envoyez)"
+        }
+      },
+      "tv_pin": {
+        "title": "Association avec le téléviseur",
+        "description": "Saisissez le code PIN affiché sur le téléviseur.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "hue_link": {
+        "title": "Pont Hue",
+        "description": "Appuyez sur le bouton du pont Hue, puis envoyez dans les 30 secondes."
+      },
+      "area": {
+        "title": "Zone de divertissement",
+        "data": {
+          "entertainment_id": "Zone de divertissement"
+        }
+      },
+      "reauth": {
+        "title": "Associer à nouveau",
+        "description": "Le téléviseur ou le pont Hue n'accepte plus Ambilight TV + Hue Sync. Choisissez ce qu'il faut reconfigurer.",
+        "menu_options": {
+          "reauth_tv": "Associer à nouveau le téléviseur (PIN)",
+          "reauth_hue": "Relier à nouveau le pont Hue (bouton)",
+          "reauth_cert": "Faire confiance au nouveau certificat du pont Hue"
+        }
+      },
+      "reauth_tv": {
+        "title": "Association avec le téléviseur",
+        "description": "Le téléviseur a refusé l'association enregistrée. Saisissez le code PIN qu'il affiche maintenant.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "reauth_hue": {
+        "title": "Pont Hue",
+        "description": "Le pont a refusé la clé enregistrée. Appuyez sur le bouton du pont Hue, puis envoyez dans les 30 secondes."
+      },
+      "reauth_cert": {
+        "title": "Certificat du pont Hue",
+        "description": "Le pont Hue présente maintenant un autre certificat que celui enregistré lors de la configuration. C'est normal après une mise à jour du micrologiciel ou une réinitialisation du pont, mais cela peut aussi signifier que quelque chose sur votre réseau se fait passer pour le pont. N'acceptez le nouveau certificat que si vous vous attendiez à ce changement.\n\nEmpreinte du nouveau certificat (SHA-256, début) : {fingerprint}"
+      },
+      "reconfigure": {
+        "title": "Modifier les adresses",
+        "description": "Saisissez les nouvelles adresses IP du téléviseur et du pont Hue. Les deux sont vérifiées avant d'être enregistrées.",
+        "data": {
+          "tv_host": "Adresse IP du téléviseur",
+          "hue_host": "Adresse IP du pont Hue"
+        }
+      }
+    },
+    "error": {
+      "tv_unreachable": "Impossible de joindre le téléviseur ou de lancer l'association.",
+      "bad_pin": "Échec de l'association (PIN erroné ou expiré). Revenez en arrière et recommencez.",
+      "hue_unreachable": "Impossible de joindre le pont Hue.",
+      "link_button": "Bouton du pont non pressé. Appuyez dessus et envoyez à nouveau.",
+      "no_tv": "Choisissez un téléviseur dans la liste ou saisissez son adresse IP.",
+      "no_bridge": "Choisissez un pont Hue dans la liste ou saisissez son adresse IP.",
+      "tv_not_found": "Aucun téléviseur Philips compatible ne répond à cette adresse. Allumez le téléviseur et vérifiez l'adresse.",
+      "bridge_not_found": "Aucun pont Hue compatible ne répond à cette adresse."
+    },
+    "abort": {
+      "already_configured": "Ce téléviseur et cette zone de divertissement sont déjà configurés.",
+      "no_areas": "Le pont n'a aucune zone de divertissement. Créez-en une d'abord dans l'application Hue.",
+      "reauth_successful": "L'association a été renouvelée.",
+      "reconfigure_successful": "Les adresses ont été mises à jour."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ambilight TV + Hue Sync",
+        "description": "Démarrez et arrêtez la synchronisation automatiquement et choisissez un préréglage pour chaque entrée du téléviseur. L'entrée est lue via ADB : ces choix nécessitent que le capteur de la source TV (ADB) soit activé.",
+        "data": {
+          "auto_mode": "Démarrage et arrêt automatiques",
+          "preset_hdmi1": "Préréglage pour HDMI 1",
+          "preset_hdmi2": "Préréglage pour HDMI 2",
+          "preset_hdmi3": "Préréglage pour HDMI 3",
+          "preset_hdmi4": "Préréglage pour HDMI 4",
+          "preset_app": "Préréglage pour les applications (accueil Google TV, applications de streaming)",
+          "preset_other": "Préréglage pour les autres entrées (par exemple le tuner TV)"
+        }
+      }
+    }
+  },
+  "selector": {
+    "auto_mode": {
+      "options": {
+        "off": "Désactivé (démarrer et arrêter à la main ou par automatisation)",
+        "tv_on": "Démarrer quand le téléviseur s'allume, arrêter en veille",
+        "hdmi": "Démarrer quand le téléviseur affiche une entrée HDMI, arrêter en veille ou sur une autre entrée"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "refresh_positions": {
+        "name": "Actualiser les positions des lampes"
+      }
+    },
+    "switch": {
+      "stream": {
+        "name": "Synchronisation"
+      }
+    },
+    "select": {
+      "preset": {
+        "name": "Préréglage"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Luminosité maximale"
+      }
+    },
+    "binary_sensor": {
+      "tv_reachable": {
+        "name": "Téléviseur joignable"
+      }
+    },
+    "sensor": {
+      "tv_source": {
+        "name": "Source TV"
+      },
+      "tv_color": {
+        "name": "Couleur TV"
+      },
+      "stream_status": {
+        "name": "État de la synchronisation",
+        "state": {
+          "streaming": "En cours",
+          "reconnecting": "Reconnexion",
+          "stopped": "Arrêtée",
+          "error": "Erreur"
+        }
+      },
+      "tv_read_latency": {
+        "name": "Latence de lecture du téléviseur"
+      },
+      "tv_read_rate": {
+        "name": "Lectures du téléviseur par seconde"
+      }
+    }
+  },
+  "services": {
+    "activate_preset": {
+      "name": "Activer un préréglage",
+      "description": "Change le préréglage d'Ambilight TV + Hue Sync (par nom ou identifiant).",
+      "fields": {
+        "preset": {
+          "name": "Préréglage",
+          "description": "Nom du préréglage, par exemple Game"
+        }
+      }
+    },
+    "start": {
+      "name": "Démarrer la synchronisation",
+      "description": "Commence à envoyer les couleurs Ambilight du téléviseur aux lampes Hue."
+    },
+    "stop": {
+      "name": "Arrêter la synchronisation",
+      "description": "Arrête la diffusion et remet les lampes comme elles étaient."
+    },
+    "set_preset_value": {
+      "name": "Définir une valeur de préréglage",
+      "description": "Modifie un réglage d'un préréglage, par exemple la luminosité maximale. La modification est enregistrée.",
+      "fields": {
+        "preset": {
+          "name": "Préréglage",
+          "description": "Nom ou identifiant du préréglage. Le préréglage actif si le champ reste vide."
+        },
+        "key": {
+          "name": "Réglage",
+          "description": "Le réglage à modifier."
+        },
+        "value": {
+          "name": "Valeur",
+          "description": "La nouvelle valeur. Elle reste dans la plage autorisée par le réglage."
+        }
+      }
+    }
+  }
+}

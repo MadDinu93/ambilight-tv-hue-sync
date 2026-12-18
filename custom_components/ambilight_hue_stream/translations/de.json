@@ -1,0 +1,197 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ambilight TV + Hue Sync",
+        "description": "Wähle den Philips-Fernseher und die Hue Bridge. Im Netzwerk gefundene Geräte (schalte den Fernseher zuerst ein):\n\n**Fernseher**\n\n{tv_table}\n\n**Hue Bridges**\n\n{bridge_table}\n\nWähle unten eines aus oder gib eine Adresse ein (eine eingegebene Adresse hat Vorrang vor der Auswahl). Android- / Google-TV-Geräte werden unterstützt; TitanOS-Fernseher sind ungetestet. Nach dem Absenden erscheint ein PIN auf dem Fernseher.",
+        "data": {
+          "tv_choice": "Fernseher",
+          "tv_host": "IP-Adresse des Fernsehers (optional, hat Vorrang vor der Auswahl)",
+          "hue_choice": "Hue Bridge",
+          "hue_host": "IP-Adresse der Hue Bridge (optional, hat Vorrang vor der Auswahl)",
+          "adb_source": "Sensor für die TV-Quelle über ADB (der Fernseher fragt einmal nach der Erlaubnis zum Debuggen)",
+          "rescan": "Netzwerk erneut scannen (anhaken und absenden)"
+        }
+      },
+      "tv_pin": {
+        "title": "Kopplung mit dem Fernseher",
+        "description": "Gib den PIN ein, der auf dem Fernseher angezeigt wird.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "hue_link": {
+        "title": "Hue Bridge",
+        "description": "Drücke die Link-Taste an der Hue Bridge und sende dann innerhalb von 30 Sekunden ab."
+      },
+      "area": {
+        "title": "Entertainment-Bereich",
+        "data": {
+          "entertainment_id": "Entertainment-Bereich"
+        }
+      },
+      "reauth": {
+        "title": "Erneut koppeln",
+        "description": "Der Fernseher oder die Hue Bridge akzeptiert Ambilight TV + Hue Sync nicht mehr. Wähle, was neu eingerichtet werden soll.",
+        "menu_options": {
+          "reauth_tv": "Erneut mit dem Fernseher koppeln (PIN)",
+          "reauth_hue": "Hue Bridge erneut verbinden (Taste)",
+          "reauth_cert": "Dem neuen Zertifikat der Hue Bridge vertrauen"
+        }
+      },
+      "reauth_tv": {
+        "title": "Kopplung mit dem Fernseher",
+        "description": "Der Fernseher hat die gespeicherte Kopplung abgelehnt. Gib den PIN ein, der jetzt auf dem Fernseher angezeigt wird.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "reauth_hue": {
+        "title": "Hue Bridge",
+        "description": "Die Bridge hat den gespeicherten Schlüssel abgelehnt. Drücke die Link-Taste an der Hue Bridge und sende dann innerhalb von 30 Sekunden ab."
+      },
+      "reauth_cert": {
+        "title": "Zertifikat der Hue Bridge",
+        "description": "Die Hue Bridge zeigt jetzt ein anderes Zertifikat als das bei der Einrichtung gespeicherte. Das ist nach einem Firmware-Update oder Zurücksetzen der Bridge normal, kann aber auch bedeuten, dass sich etwas in deinem Netzwerk als Bridge ausgibt. Vertraue dem neuen Zertifikat nur, wenn du die Änderung erwartet hast.\n\nFingerabdruck des neuen Zertifikats (SHA-256, Anfang): {fingerprint}"
+      },
+      "reconfigure": {
+        "title": "Adressen ändern",
+        "description": "Gib die neuen IP-Adressen von Fernseher und Hue Bridge ein. Beide werden vor dem Speichern geprüft.",
+        "data": {
+          "tv_host": "IP-Adresse des Fernsehers",
+          "hue_host": "IP-Adresse der Hue Bridge"
+        }
+      }
+    },
+    "error": {
+      "tv_unreachable": "Der Fernseher ist nicht erreichbar oder die Kopplung konnte nicht gestartet werden.",
+      "bad_pin": "Kopplung fehlgeschlagen (falscher oder abgelaufener PIN). Gehe zurück und beginne von vorn.",
+      "hue_unreachable": "Die Hue Bridge ist nicht erreichbar.",
+      "link_button": "Link-Taste nicht gedrückt. Drücke sie und sende erneut ab.",
+      "no_tv": "Wähle einen Fernseher aus der Liste oder gib seine IP-Adresse ein.",
+      "no_bridge": "Wähle eine Hue Bridge aus der Liste oder gib ihre IP-Adresse ein.",
+      "tv_not_found": "Unter dieser Adresse antwortet kein kompatibler Philips-Fernseher. Schalte den Fernseher ein und prüfe die Adresse.",
+      "bridge_not_found": "Unter dieser Adresse antwortet keine kompatible Hue Bridge."
+    },
+    "abort": {
+      "already_configured": "Dieser Fernseher und dieser Entertainment-Bereich sind bereits eingerichtet.",
+      "no_areas": "Die Bridge hat keine Entertainment-Bereiche. Lege zuerst einen in der Hue-App an.",
+      "reauth_successful": "Die Kopplung wurde erneuert.",
+      "reconfigure_successful": "Die Adressen wurden aktualisiert."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ambilight TV + Hue Sync",
+        "description": "Starte und stoppe die Synchronisierung automatisch und wähle für jeden Fernseh-Eingang ein Preset. Der Eingang wird über ADB gelesen, daher muss der Sensor für die TV-Quelle (ADB) aktiviert sein.",
+        "data": {
+          "auto_mode": "Automatisch starten und stoppen",
+          "preset_hdmi1": "Preset für HDMI 1",
+          "preset_hdmi2": "Preset für HDMI 2",
+          "preset_hdmi3": "Preset für HDMI 3",
+          "preset_hdmi4": "Preset für HDMI 4",
+          "preset_app": "Preset für Apps (Google-TV-Startseite, Streaming-Apps)",
+          "preset_other": "Preset für andere Eingänge (zum Beispiel den TV-Tuner)"
+        }
+      }
+    }
+  },
+  "selector": {
+    "auto_mode": {
+      "options": {
+        "off": "Aus (von Hand oder per Automatisierung starten und stoppen)",
+        "tv_on": "Starten, wenn der Fernseher eingeschaltet wird, im Standby stoppen",
+        "hdmi": "Starten, wenn der Fernseher einen HDMI-Eingang zeigt, bei Standby oder anderem Eingang stoppen"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "refresh_positions": {
+        "name": "Lichtpositionen aktualisieren"
+      }
+    },
+    "switch": {
+      "stream": {
+        "name": "Synchronisierung"
+      }
+    },
+    "select": {
+      "preset": {
+        "name": "Preset"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Maximale Helligkeit"
+      }
+    },
+    "binary_sensor": {
+      "tv_reachable": {
+        "name": "Fernseher erreichbar"
+      }
+    },
+    "sensor": {
+      "tv_source": {
+        "name": "TV-Quelle"
+      },
+      "tv_color": {
+        "name": "TV-Farbe"
+      },
+      "stream_status": {
+        "name": "Synchronisierungsstatus",
+        "state": {
+          "streaming": "Läuft",
+          "reconnecting": "Verbindet neu",
+          "stopped": "Gestoppt",
+          "error": "Fehler"
+        }
+      },
+      "tv_read_latency": {
+        "name": "Latenz der TV-Abfrage"
+      },
+      "tv_read_rate": {
+        "name": "TV-Abfragen pro Sekunde"
+      }
+    }
+  },
+  "services": {
+    "activate_preset": {
+      "name": "Preset aktivieren",
+      "description": "Wechselt das Ambilight-TV-+-Hue-Sync-Preset (per Name oder ID).",
+      "fields": {
+        "preset": {
+          "name": "Preset",
+          "description": "Name des Presets, z. B. Game"
+        }
+      }
+    },
+    "start": {
+      "name": "Synchronisierung starten",
+      "description": "Beginnt, die Ambilight-Farben des Fernsehers an die Hue-Lampen zu senden."
+    },
+    "stop": {
+      "name": "Synchronisierung stoppen",
+      "description": "Beendet die Übertragung und stellt die Lampen wieder her."
+    },
+    "set_preset_value": {
+      "name": "Preset-Wert setzen",
+      "description": "Ändert eine Einstellung eines Presets, zum Beispiel die maximale Helligkeit. Die Änderung wird gespeichert.",
+      "fields": {
+        "preset": {
+          "name": "Preset",
+          "description": "Name oder ID des Presets. Bleibt das Feld leer, wird das aktive Preset verwendet."
+        },
+        "key": {
+          "name": "Einstellung",
+          "description": "Welche Einstellung geändert wird."
+        },
+        "value": {
+          "name": "Wert",
+          "description": "Der neue Wert. Er bleibt im erlaubten Bereich der Einstellung."
+        }
+      }
+    }
+  }
+}

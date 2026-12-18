@@ -8,13 +8,22 @@ from homeassistant.components import websocket_api
 from homeassistant.core import HomeAssistant, callback
 
 from .const import DOMAIN
+from .manager import MAX_IMPORT
 
 
 def _manager(hass: HomeAssistant, entry_id: str | None):
-    entries = [e for e in hass.config_entries.async_entries(DOMAIN) if getattr(e, "runtime_data", None)]
+    entries = [e for e in hass.config_entries.async_loaded_entries(DOMAIN) if getattr(e, "runtime_data", None)]
     if entry_id:
         entries = [e for e in entries if e.entry_id == entry_id]
     return entries[0].runtime_data if entries else None
+
+
+def _need_manager(hass: HomeAssistant, connection, msg):
+    """The manager for this command, or None after answering with an error."""
+    mgr = _manager(hass, msg.get("entry_id"))
+    if mgr is None:
+        connection.send_error(msg["id"], "not_found", "Ambilight TV + Hue Sync is not configured")
+    return mgr
 
 
 def _lights(hass: HomeAssistant) -> list[dict]:
@@ -26,7 +35,7 @@ def _lights(hass: HomeAssistant) -> list[dict]:
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_connection_test):
+    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_connection_test, ws_import, ws_detect_rate):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -69,14 +78,16 @@ def ws_subscribe(hass, connection, msg):
 )
 @callback
 def ws_activate(hass, connection, msg):
-    mgr = _manager(hass, msg.get("entry_id"))
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
     try:
         mgr.activate(msg["preset"])
-    except (KeyError, AttributeError):
+    except KeyError:
         return connection.send_error(msg["id"], "not_found", "unknown preset")
     _reply(hass, connection, msg, mgr)
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {
         vol.Required("type"): f"{DOMAIN}/save",
@@ -87,17 +98,20 @@ def ws_activate(hass, connection, msg):
 )
 @callback
 def ws_save(hass, connection, msg):
-    mgr = _manager(hass, msg.get("entry_id"))
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
     pid = mgr.save_preset(msg.get("preset_id"), msg["preset"])
     connection.send_result(msg["id"], {"preset_id": pid, **mgr.status(), "lights": _lights(hass)})
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command(
     {vol.Required("type"): f"{DOMAIN}/delete", vol.Optional("entry_id"): str, vol.Required("preset_id"): str}
 )
 @callback
 def ws_delete(hass, connection, msg):
-    mgr = _manager(hass, msg.get("entry_id"))
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
     try:
         mgr.delete_preset(msg["preset_id"])
     except ValueError as exc:
@@ -105,18 +119,37 @@ def ws_delete(hass, connection, msg):
     _reply(hass, connection, msg, mgr)
 
 
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/import",
+        vol.Optional("entry_id"): str,
+        vol.Required("presets"): vol.All([dict], vol.Length(min=1, max=MAX_IMPORT)),
+    }
+)
+@callback
+def ws_import(hass, connection, msg):
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
+    result = mgr.import_presets(msg["presets"])
+    connection.send_result(msg["id"], {**result, **mgr.status(), "lights": _lights(hass)})
+
+
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/refresh_positions", vol.Optional("entry_id"): str})
 @websocket_api.async_response
 async def ws_refresh_positions(hass, connection, msg):
-    mgr = _manager(hass, msg.get("entry_id"))
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
     await mgr.async_refresh_channels()
     _reply(hass, connection, msg, mgr)
 
 
+@websocket_api.require_admin
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/reset", vol.Optional("entry_id"): str})
 @callback
 def ws_reset(hass, connection, msg):
-    mgr = _manager(hass, msg.get("entry_id"))
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
     mgr.reset_defaults()
     _reply(hass, connection, msg, mgr)
 
@@ -126,7 +159,8 @@ def ws_reset(hass, connection, msg):
 )
 @websocket_api.async_response
 async def ws_run(hass, connection, msg):
-    mgr = _manager(hass, msg.get("entry_id"))
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
     await (mgr.async_start() if msg["running"] else mgr.async_stop())
     _reply(hass, connection, msg, mgr)
 
@@ -147,6 +181,25 @@ async def ws_connection_test(hass, connection, msg):
         return connection.send_error(msg["id"], "busy", "A connection test is already running")
     try:
         result = await mgr.async_connection_test(msg["count"])
+    except Exception as exc:  # noqa: BLE001 - report any failure to the panel
+        return connection.send_error(msg["id"], "failed", str(exc))
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/detect_rate", vol.Optional("entry_id"): str, vol.Required("entity_id"): str}
+)
+@websocket_api.async_response
+async def ws_detect_rate(hass, connection, msg):
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
+    if not msg["entity_id"].startswith("light.") or hass.states.get(msg["entity_id"]) is None:
+        return connection.send_error(msg["id"], "invalid", "Unknown light")
+    try:
+        result = await mgr.async_detect_rate(msg["entity_id"])
+    except ValueError as exc:
+        return connection.send_error(msg["id"], "invalid", str(exc))
     except Exception as exc:  # noqa: BLE001 - report any failure to the panel
         return connection.send_error(msg["id"], "failed", str(exc))
     connection.send_result(msg["id"], result)

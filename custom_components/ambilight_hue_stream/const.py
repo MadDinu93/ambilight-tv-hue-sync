@@ -11,6 +11,14 @@ CONF_HUE_CLIENTKEY = "hue_clientkey"
 CONF_HUE_APPID = "hue_appid"
 CONF_ENT_ID = "entertainment_id"
 CONF_ADB = "adb_source"
+CONF_HUE_CERT = "hue_cert_sha256"  # SHA-256 of the bridge's certificate, saved at setup and checked on every request
+
+# Options (Settings -> Devices & services -> Configure)
+OPT_AUTO = "auto_mode"
+AUTO_OFF, AUTO_TV_ON, AUTO_HDMI = "off", "tv_on", "hdmi"
+# TV inputs that can pick a preset by themselves; options are stored as "preset_<key>".
+SOURCE_KEYS = ("hdmi1", "hdmi2", "hdmi3", "hdmi4", "app", "other")
+OPT_PRESET_PREFIX = "preset_"
 
 # Preset tunables: key -> (min, max, step)
 TUNABLES = {
@@ -34,7 +42,16 @@ ZONE_MODES = ("smooth", "nearest", "some", "side", "native")
 SMOOTHING_MODES = ("standard", "native")
 
 # Non-Hue lights are driven with light.turn_on, so they are rate limited.
-EXTRA_LIGHT_DEFAULTS = {"x": 1.0, "z": 0.0, "update_hz": 3.0, "transition": 0.3}
+EXTRA_LIGHT_DEFAULTS = {"x": 1.0, "z": 0.0, "update_hz": 5.0, "transition": 0.3}
+# Extra smoothing of the colors sent to a non-Hue light (time constant in s); "auto" = 0.2 for color lights, 0.8 for white-only ones.
+EXTRA_SMOOTHING = {"auto": None, "fast": 0.1, "normal": 0.3, "slow": 0.8}
+# Whether a non-Hue light gets its color and brightness in separate commands; "auto" = only IKEA lights on Zigbee.
+EXTRA_SEPARATE = ("auto", "on", "off")
+# Lights that reach Home Assistant over a Zigbee-like mesh: commands are queued and acknowledged one by one, so they do not
+# keep up with more than a few updates per second (measured on IKEA panels via Zigbee2MQTT: 10 Hz builds a backlog).
+MESH_PLATFORMS = ("mqtt", "zha", "deconz", "matter", "tradfri", "zigbee")
+MESH_MAX_HZ = 5.0
+ZIGBEE_PLATFORMS = ("mqtt", "zha", "deconz")
 EXTRA_LIGHT_MAX_HZ = 10.0
 
 # Where colors come from: raw video edges, or the TV's own Ambilight output (its selected style).
@@ -56,6 +73,7 @@ TV_MENU_VIDEO_STYLE = 2130968788  # selected_item: 1 Standard, 2 Cinema, 3 Sport
 TV_MENU_BRIGHTNESS = 2130968780  # 0..10
 TV_MENU_SATURATION = 2130968782  # -2..2
 TV_STYLE_POLL_S = 2
+TV_BACKOFF_MAX_S = 15  # longest pause between requests to a TV that does not answer
 CHANNEL_REFRESH_S = 30  # how often Hue entertainment-area light positions are re-read from the bridge
 # Emulation of the TV's Follow video styles.
 TV_VIDEO_STYLES = {
@@ -67,6 +85,11 @@ TV_VIDEO_STYLES = {
 TV_STYLE_DEFAULT = {"category": "video", "style": 1, **TV_VIDEO_STYLES[1], "brightness_factor": 1.0}
 
 DEFAULT_PRESETS = {
+    # Mimics the TV's own Ambilight+Hue: its 10 edge zones, ~2.35x brightness gain, its gamma (which already deepens colours) and
+    # (optionally) its slow Hue transitions, as measured on one TV firmware.
+    "native": {"name": "Native", "source": "video", "dark_content": "low", "brightness": 100, "saturation": 1.0,
+               "smoothing_color": 160, "smoothing_brightness": 160, "spread": 0.7, "gain": 2.35, "curve": 1.0,
+               "min_brightness": 5, "zone_mode": "native", "native_delay": 100, "smoothing_mode": "native", "extra_lights": []},
     "movie": {"name": "Movie", "source": "video", "dark_content": "low", "brightness": 70, "saturation": 1.0,
               "smoothing_color": 250, "smoothing_brightness": 450, "spread": 0.8, "gain": 2.0, "curve": 0.75,
               "min_brightness": 2, "extra_lights": []},
@@ -83,11 +106,6 @@ DEFAULT_PRESETS = {
               "smoothing_color": 800, "smoothing_brightness": 1200, "spread": 1.5, "gain": 1.6, "curve": 0.8,
               "min_brightness": 5, "extra_lights": []},
     # Follows the TV's own Ambilight style (Follow video / audio / color...); only min/max brightness apply.
-    # Mimics the TV's own Ambilight+Hue: its 10 edge zones, ~2.35x brightness gain, its gamma (which already deepens colours) and
-    # (optionally) its slow Hue transitions. Measured from the TV firmware, see tools/ambilight_re.
-    "native": {"name": "Native", "source": "video", "dark_content": "low", "brightness": 100, "saturation": 1.0,
-               "smoothing_color": 160, "smoothing_brightness": 160, "spread": 0.7, "gain": 2.35, "curve": 1.0,
-               "min_brightness": 5, "zone_mode": "native", "native_delay": 100, "smoothing_mode": "native", "extra_lights": []},
     "tv_style": {"name": "TV Ambilight Style", "source": "tv_style", "dark_content": "off", "brightness": 100,
                  "saturation": 1.0, "smoothing_color": 100, "smoothing_brightness": 220, "spread": 0.7,
                  "gain": 1.0, "curve": 1.0, "min_brightness": 0, "extra_lights": []},

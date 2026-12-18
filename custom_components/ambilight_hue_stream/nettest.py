@@ -8,7 +8,6 @@ Three probes, all measured from Home Assistant:
 
 from __future__ import annotations
 
-import asyncio
 import logging
 import socket
 import time

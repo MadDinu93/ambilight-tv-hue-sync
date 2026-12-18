@@ -19,7 +19,7 @@ VERSION = b"\xfe\xfd"  # DTLS 1.2
 SUITE = b"\x00\xa8"  # TLS_PSK_WITH_AES_128_GCM_SHA256
 CT_CCS, CT_ALERT, CT_HANDSHAKE, CT_APPDATA = 20, 21, 22, 23
 HT_CLIENT_HELLO, HT_SERVER_HELLO, HT_HELLO_VERIFY = 1, 2, 3
-HT_SERVER_KEY_EXCHANGE, HT_SERVER_HELLO_DONE, HT_CLIENT_KEY_EXCHANGE, HT_FINISHED = 12, 14, 16, 20
+HT_SERVER_HELLO_DONE, HT_CLIENT_KEY_EXCHANGE, HT_FINISHED = 14, 16, 20
 RETRANSMIT_S = 0.5
 
 
@@ -138,7 +138,7 @@ class DTLSClient:
         pms = struct.pack(">H", n) + b"\x00" * n + struct.pack(">H", n) + self.psk
         master = _prf(pms, b"master secret", client_random + server_random, 48)
         kb = _prf(master, b"key expansion", server_random + client_random, 40)
-        client_key, server_key, client_iv, server_iv = kb[:16], kb[16:32], kb[32:36], kb[36:40]
+        client_key, client_iv = kb[:16], kb[32:36]  # the stream only sends, so the server's keys are not needed
 
         verify = _prf(master, b"client finished", hashlib.sha256(self.transcript).digest(), 12)
         fin_msg = self._handshake(HT_FINISHED, verify)
@@ -178,6 +178,23 @@ class DTLSClient:
 
     def send(self, payload: bytes) -> None:
         self.sock.send(self._record(CT_APPDATA, payload))
+
+    def check(self) -> None:
+        """Raise DTLSError if the bridge sent an alert (it ended the session). Never blocks."""
+        self.sock.settimeout(0.0)
+        try:
+            while True:
+                try:
+                    data = self.sock.recv(4096)
+                except (BlockingIOError, TimeoutError):
+                    return
+                pos = 0
+                while pos + 13 <= len(data):
+                    if data[pos] == CT_ALERT:
+                        raise DTLSError("the bridge closed the session")
+                    pos += 13 + struct.unpack(">H", data[pos + 11 : pos + 13])[0]
+        finally:
+            self.sock.settimeout(None)
 
     def close(self) -> None:
         try:

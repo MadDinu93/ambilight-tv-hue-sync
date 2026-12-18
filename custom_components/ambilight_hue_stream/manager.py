@@ -5,14 +5,19 @@ from __future__ import annotations
 import asyncio
 import copy
 import logging
+import math
 import re
 import time
 
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
 
 from .const import (
+    AUTO_HDMI,
+    AUTO_OFF,
     CHANNEL_REFRESH_S,
     DARK_CONTENT_LEVELS,
     DEFAULT_ACTIVE,
@@ -21,7 +26,15 @@ from .const import (
     DOMAIN,
     EXTRA_LIGHT_DEFAULTS,
     EXTRA_LIGHT_MAX_HZ,
+    EXTRA_SEPARATE,
+    EXTRA_SMOOTHING,
+    MESH_MAX_HZ,
+    MESH_PLATFORMS,
+    ZIGBEE_PLATFORMS,
+    OPT_AUTO,
+    OPT_PRESET_PREFIX,
     SMOOTHING_MODES,
+    SOURCE_KEYS,
     SOURCES,
     TUNABLE_FALLBACK,
     TUNABLES,
@@ -31,6 +44,7 @@ from .const import (
     TV_MENU_STYLE,
     TV_MENU_VIDEO_STYLE,
     TV_STYLE_DEFAULT,
+    TV_BACKOFF_MAX_S,
     TV_STYLE_POLL_S,
     TV_VIDEO_STYLES,
     ZONE_MODES,
@@ -38,11 +52,148 @@ from .const import (
 
 # Default presets introduced after the first release, keyed by the defaults version that added them.
 _ADDED_IN = {"tv_style": 2, "native": 3}
-from . import nettest
+from . import hue_http, nettest, ratetest
+from .hue_http import HueAuthError
 from .streamer import Streamer
 
 _LOGGER = logging.getLogger(__name__)
 STORE_VERSION = 1
+MAX_IMPORT = 50
+
+COLOR_MODES = {"hs", "xy", "rgb", "rgbw", "rgbww"}
+MATTER_COLOR_TEMP_LIGHT, MATTER_COLOR_LIGHT = 0x010C, 0x010D  # Matter device types
+
+
+def light_caps(state, white_only: bool = False) -> dict:
+    """What a non-Hue light can show: full color, only a white temperature, only brightness, or just on / off.
+
+    `white_only`: it is a tunable white light even if it lists color modes (see Manager._matter_white_only).
+    """
+    attrs = state.attributes if state else {}
+    modes = set(attrs.get("supported_color_modes") or [])
+    if white_only and "color_temp" in modes:
+        modes -= COLOR_MODES
+    if modes & COLOR_MODES or not modes:  # unknown (e.g. not available yet): assume color, as before
+        kind = "color"
+    elif "color_temp" in modes:
+        kind = "color_temp"
+    elif modes - {"onoff"}:
+        kind = "brightness"
+    else:
+        kind = "onoff"
+    # Lights that only take xy colors (Zigbee panels, bulbs) have a gamut narrower than sRGB: very saturated colors are
+    # clipped at its edge and jump instead of fading (measured on IKEA panels: smooth up to ~85 % saturation).
+    xy_only = "xy" in modes and not modes & {"rgb", "rgbw", "rgbww"}
+    return {
+        "kind": kind,
+        "gamut_sat": 0.8 if xy_only else 1.0,
+        "min_k": int(attrs.get("min_color_temp_kelvin") or 2000),
+        "max_k": int(attrs.get("max_color_temp_kelvin") or 6500),
+    }
+
+
+def extra_command(caps: dict, rgb: list[float], effect: bool = False) -> tuple[tuple, str, dict]:
+    """(change key, light service, service data) that shows `rgb` (0..1, brightness applied) on such a light.
+
+    The key only changes when the eye would notice, so that the lights are not sent a command for every frame.
+    """
+    level = max(rgb)
+    bri = round(level * 255)
+    kind = caps["kind"]
+    if kind == "onoff":
+        on = bri >= 40
+        return (on,), "turn_on" if on else "turn_off", {}
+    if kind == "color":
+        color = tuple(round(v / level * 255) for v in rgb) if level > 1e-3 else (255, 255, 255)
+        # a light that smooths on its own (an effect) wants fine steps
+        key = (bri, tuple(c // 2 for c in color)) if effect else (bri // 4, tuple(c // 8 for c in color))
+        data: dict = {"rgb_color": list(color), "brightness": max(1, bri)}
+    elif kind == "color_temp":
+        # Cooler (bluer) colors map to a higher temperature, warmer (redder) ones to a lower temperature.
+        cool = 0.5 + 0.5 * (rgb[2] - rgb[0]) / max(rgb[2] + rgb[0], 1e-3) if level > 1e-3 else 0.4
+        kelvin = round((caps["min_k"] + cool * (caps["max_k"] - caps["min_k"])) / 50) * 50
+        key = (bri // 10, kelvin // 200)  # coarse: these lights (often Zigbee) stutter on many small steps
+        data = {"color_temp_kelvin": kelvin, "brightness": max(1, bri)}
+    else:
+        key = (bri // 10,)
+        data = {"brightness": max(1, bri)}
+    if bri < 3 and not effect:
+        return key, "turn_off", {}
+    return key, "turn_on", data  # turning off would end an effect, so such a light only gets very dim
+
+
+# A color light is only sent a new command when its brightness moved by this much (of the 0-255 scale, and as a share
+# of the last level) or one color channel moved by this much: smaller steps are not worth the flicker they cause.
+MIN_BRI_STEP = 8
+MIN_BRI_SHARE = 0.07
+MIN_COLOR_STEP = 20
+
+
+def _worth_sending(last: tuple, fields: dict) -> bool:
+    bri, rgb = last
+    if abs(fields["brightness"] - bri) >= max(MIN_BRI_STEP, MIN_BRI_SHARE * bri):
+        return True
+    if "rgb_color" not in fields:
+        return True  # going dim before switching off: only a brightness
+    return max(abs(a - b) for a, b in zip(fields["rgb_color"], rgb)) >= MIN_COLOR_STEP
+
+
+COLOR_FIELDS = ("rgb_color", "color_temp_kelvin")
+
+
+# A color change this big on a split light (largest channel, 0-255, or Kelvin) is a scene cut: a visible jump unless faded.
+CUT_RGB = 30
+CUT_KELVIN = 600
+CUT_DIM = 40  # at or below this brightness a color jump is not noticeable
+
+
+def _color_change(last: dict, fields: dict) -> tuple[bool, bool]:
+    """(worth sending, a scene cut): how much the color in `fields` differs from what the light was last sent."""
+    if "rgb_color" in fields:
+        old = last.get("rgb_color")
+        step = max(abs(a - b) for a, b in zip(fields["rgb_color"], old)) if old else 255
+        return step >= 6, step >= CUT_RGB
+    if "color_temp_kelvin" in fields:
+        step = abs(fields["color_temp_kelvin"] - last.get("color_temp_kelvin", 0))
+        return step >= 100, step >= CUT_KELVIN
+    return False, False
+
+
+def split_command(last: dict | None, fields: dict, fade: float) -> tuple[list[dict], float]:
+    """The `light.turn_on` calls that show `fields` on a light that cannot fade brightness and color together, and for
+    how many seconds the light must then be left alone.
+
+    IKEA Zigbee lights run one fade at a time: a color fade stops a brightness fade, and Zigbee2MQTT therefore drops the
+    brightness fade when both are in one message and cuts a running color fade short. Sent together, every update is a
+    visible jump. So the color goes first, as a small step without a fade, and then the brightness with a fade.
+    A big color change would be a visible jump too: it waits while the light is getting darker, is made at once on a dim
+    light, and otherwise gets a fade of its own that nothing may interrupt.
+    `last` is what the light was sent before (None: it may be off, so it must not light up at its old brightness).
+    """
+    color = {k: fields[k] for k in COLOR_FIELDS if k in fields}
+    level = {"brightness": fields["brightness"], "transition": fade}
+    if last is None:
+        return ([level, {**color, "transition": 0}] if color else [level]), 0.0
+    changed, cut = _color_change(last, fields)
+    old_bri = last.get("brightness", 0)
+    if cut and old_bri > CUT_DIM:
+        if fields["brightness"] <= 0.75 * old_bri:
+            return [level], 0.0
+        color_fade = min(max(fade, 0.3), 0.5)
+        return [{**color, "transition": color_fade}], color_fade + 0.1
+    calls = [{**color, "transition": 0}] if changed else []
+    # A color step can stop a brightness fade that is still running, so the brightness always follows it.
+    if calls or abs(fields["brightness"] - old_bri) >= 2:
+        calls.append(level)
+    return calls, 0.0
+
+
+def limit_saturation(rgb: list[float], limit: float) -> list[float]:
+    """Blend a color toward white of the same brightness so that its saturation is at most `limit` (1 = unchanged)."""
+    level = max(rgb)
+    if limit >= 1 or level <= 1e-3:
+        return rgb
+    return [level * (1 - limit * (1 - v / level)) for v in rgb]
 
 
 def _clean_preset(raw: dict, name_fallback: str) -> dict:
@@ -61,7 +212,8 @@ def _clean_preset(raw: dict, name_fallback: str) -> dict:
         else base.get("smoothing_mode", "standard")
     )
     zones = {}
-    for ch, zone in (raw.get("native_zones") or {}).items():
+    native_zones = raw.get("native_zones")
+    for ch, zone in (native_zones.items() if isinstance(native_zones, dict) else ()):
         try:
             if 0 <= int(zone) <= 9:
                 zones[str(int(ch))] = int(zone)
@@ -83,6 +235,8 @@ def _clean_preset(raw: dict, name_fallback: str) -> dict:
     out["dark_content"] = dark
     lights = []
     for light in raw.get("extra_lights") or []:
+        if not isinstance(light, dict):
+            continue
         entity_id = str(light.get("entity_id", ""))
         if not entity_id.startswith("light."):
             continue
@@ -96,6 +250,13 @@ def _clean_preset(raw: dict, name_fallback: str) -> dict:
         item["z"] = min(1.5, max(-1.5, item["z"]))
         item["update_hz"] = min(EXTRA_LIGHT_MAX_HZ, max(0.2, item["update_hz"]))
         item["transition"] = min(5.0, max(0.0, item["transition"]))
+        try:
+            item["max_saturation"] = min(1.0, max(0.4, float(light["max_saturation"])))
+        except (KeyError, TypeError, ValueError):
+            item["max_saturation"] = None  # automatic: from what the light supports
+        smoothing = str(light.get("smoothing") or "auto")
+        item["smoothing"] = smoothing if smoothing in EXTRA_SMOOTHING else "auto"
+        item["separate"] = light.get("separate") if light.get("separate") in EXTRA_SEPARATE else "auto"
         effect = str(light.get("effect") or "").strip()
         if effect:
             item["effect"] = effect
@@ -122,10 +283,16 @@ class Manager:
         # A restore and the next snapshot must not interleave: starting right after a preset change
         # would let the pending restore use up the new snapshot, leaving nothing to restore on stop.
         self._extra_lock = asyncio.Lock()
+        self._detecting: set[str] = set()  # lights being rate-tested right now
         self._extra_calls: set[asyncio.Task] = set()
         self._was_running = False
         self.tv_color: tuple[int, int, int] | None = None
+        self.tv_online = False  # the TV answers (and is not in standby)
+        self._tv_misses = 0
+        self._auto_prev: bool | None = None  # what the auto start / stop saw last, to act only on changes
+        self._auth_reported = False
         self._nettest_lock = asyncio.Lock()
+        self.streamer.on_auth_error = self._auth_failed_threadsafe
 
     # ---- state ---------------------------------------------------------
     async def async_load(self) -> None:
@@ -136,6 +303,8 @@ class Manager:
             if seen < version and pid not in presets:
                 presets[pid] = copy.deepcopy(DEFAULT_PRESETS[pid])
         self.presets = {pid: _clean_preset(p, pid) for pid, p in presets.items()}
+        if "native" in self.presets:  # Native is listed first (also for stores saved before that)
+            self.presets = {"native": self.presets["native"], **{k: v for k, v in self.presets.items() if k != "native"}}
         if seen < DEFAULTS_VERSION or any("dark_mode" in p for p in presets.values()):
             self._save()  # persists newly added defaults and the dark_mode -> dark_content migration
         for candidate in (data.get("active"), DEFAULT_ACTIVE, next(iter(self.presets))):
@@ -183,6 +352,8 @@ class Manager:
         s = self.streamer
         return {
             "running": s.running,
+            "reconnecting": s.reconnecting,
+            "tv_online": self.tv_online,
             "error": s.error,
             "stats": s.stats,
             "tv_source": self.adb.source if self.adb else None,
@@ -242,9 +413,137 @@ class Manager:
         self._save()
         self.notify()
 
+    @callback
+    def set_tunable(self, preset_id: str | None, key: str, value: float) -> None:
+        """Change one numeric setting (brightness, gain, ...) of a preset, the active one by default."""
+        pid = preset_id or self.active
+        if pid not in self.presets:
+            raise KeyError(pid)
+        if key not in TUNABLES:
+            raise ValueError(f"unknown setting: {key}")
+        lo, hi, _ = TUNABLES[key]
+        self.presets[pid][key] = min(hi, max(lo, float(value)))
+        if pid == self.active:
+            self._apply_active()
+        self._save()
+        self.notify()
+
+    @callback
+    def import_presets(self, items: list) -> dict:
+        """Add presets from a shared file. Lights that do not exist here are left out; nothing is overwritten."""
+        added, dropped = [], 0
+        for raw in items[:MAX_IMPORT]:
+            if not isinstance(raw, dict):
+                continue
+            lights = [x for x in (raw.get("extra_lights") or []) if isinstance(x, dict)]
+            keep = [x for x in lights if self.hass.states.get(str(x.get("entity_id", ""))) is not None]
+            dropped += len(lights) - len(keep)
+            added.append(self.save_preset(None, {**raw, "extra_lights": keep}))
+        return {"added": added, "dropped_lights": dropped}
+
+    # ---- credentials that stopped working ---------------------------------
+    def _auth_failed_threadsafe(self, which: str) -> None:
+        self.hass.loop.call_soon_threadsafe(self.auth_failed, which)
+
+    @callback
+    def auth_failed(self, which: str) -> None:
+        """The TV or the bridge no longer accepts us: ask once for a new pairing (Home Assistant shows "Repair")."""
+        if self._auth_reported:
+            return
+        self._auth_reported = True
+        _LOGGER.warning("The %s no longer accepts this integration, asking for a new pairing", which)
+        self.entry.async_start_reauth(self.hass, context={"reauth_reason": which})
+
+    # ---- start / stop by themselves ---------------------------------------
+    @staticmethod
+    def source_key(source: str | None) -> str | None:
+        """Which of SOURCE_KEYS a TV input name belongs to."""
+        if not source:
+            return None
+        name = re.sub(r"\s+", "", source.lower())
+        return name if name in SOURCE_KEYS else "other"
+
+    @callback
+    def on_tv_source(self, source: str | None) -> None:
+        """The TV switched to another input: pick that input's preset, and start or stop if so configured."""
+        key = self.source_key(source)
+        pid = self.entry.options.get(OPT_PRESET_PREFIX + key) if key else None
+        if pid and pid in self.presets and pid != self.active:
+            self.activate(pid)
+        self.notify()
+        self._evaluate_auto()
+
+    @callback
+    def options_changed(self) -> None:
+        """The options (auto start, input presets) were saved: apply them now."""
+        self._auto_prev = None
+        self._evaluate_auto()
+        self.notify()
+
+    @callback
+    def _evaluate_auto(self) -> None:
+        mode = self.entry.options.get(OPT_AUTO, AUTO_OFF)
+        if mode == AUTO_OFF:
+            self._auto_prev = None
+            return
+        wanted = self.tv_online
+        if mode == AUTO_HDMI and wanted:
+            source = self.source_key(self.adb.source if self.adb else None)
+            if source is None:
+                # The input is not known (the ADB link is down for a moment): keep what was decided, so that a
+                # short ADB drop does not stop a film.
+                wanted = bool(self._auto_prev)
+            else:
+                wanted = source.startswith("hdmi")
+        if wanted == self._auto_prev:
+            return
+        self._auto_prev = wanted  # only changes act, so a stop by hand is not undone while the TV stays as it is
+        if wanted and not self.streamer.running:
+            self.hass.async_create_task(self.async_start())
+        elif not wanted and self.streamer.running:
+            self.hass.async_create_task(self.async_stop())
+
     # ---- run -----------------------------------------------------------
     async def async_start(self) -> None:
         await self.hass.async_add_executor_job(self.streamer.start)
+
+    async def async_detect_rate(self, entity_id: str) -> dict:
+        """Find the update rate a non-Hue light keeps up with (see ratetest.py). Not while the sync is running."""
+        if self.streamer.running:
+            raise ValueError("Stop the sync first: the test changes the light's brightness and color")
+        if entity_id in self._detecting:
+            raise ValueError("This light is already being tested")
+        # Several lights can be tested at once (like in real use, where they all share the same network). The first
+        # test takes the lights lock and the last one gives it back, which also holds back a sync started meanwhile.
+        if not self._detecting:
+            if self._extra_lock.locked():
+                raise ValueError("The lights are busy, try again in a moment")
+            await self._extra_lock.acquire()  # free: returns at once, so nothing can slip in between
+        self._detecting.add(entity_id)
+        try:
+            caps = self._light_caps(entity_id)
+            entry = er.async_get(self.hass).async_get(entity_id)
+            mesh = entry is not None and entry.platform in MESH_PLATFORMS
+            scene_id = f"{DOMAIN}_ratetest_{entity_id.replace('.', '_')}"
+            result = await ratetest.run(
+                self.hass, entity_id, caps, extra_command, scene_id, MESH_MAX_HZ if mesh else None
+            )
+        finally:
+            self._detecting.discard(entity_id)
+            if not self._detecting:
+                self._extra_lock.release()
+        hz = result["recommended"]
+        # Settings that go with that rate. A fade about twice the interval keeps one fade running into the next
+        # (0.4 s at 5 Hz was the smoothest in the camera tests); lights behind a mesh also get the calmer filter.
+        result["suggested"] = {
+            "update_hz": hz,
+            "transition": round(min(1.0, max(0.2, 2 / hz)), 1),
+            "smoothing": "normal" if mesh else "auto",
+            "max_saturation": None,  # Auto: 80 % for xy-only lights (cannot be measured from Home Assistant)
+        }
+        result["mesh"] = mesh
+        result["gamut_limited"] = caps["kind"] == "color" and caps["gamut_sat"] < 1
+        return result
 
     async def async_connection_test(self, count: int = 20) -> dict:
         """Ping the TV, read its Ambilight endpoint and probe the Hue bridge (see nettest.py)."""
@@ -258,7 +557,13 @@ class Manager:
     async def async_refresh_channels(self) -> None:
         try:
             channels = await self.hass.async_add_executor_job(self.streamer.refresh_positions)
+        except HueAuthError:
+            self.auth_failed("hue")
+            return
         except Exception as exc:  # noqa: BLE001 - bridge may be briefly unreachable
+            if hue_http.is_cert_mismatch(exc):
+                self.auth_failed("cert")
+                return
             _LOGGER.debug("could not read entertainment channels: %s", exc)
             return
         if channels != self.hue_channels:
@@ -284,36 +589,51 @@ class Manager:
         def fetch() -> dict | None:
             try:
                 values = session.post(url, json={"nodes": [{"nodeid": n} for n in nodes]}, timeout=3).json()["values"]
-            except (requests.RequestException, ValueError, KeyError):
+                data = {v["value"]["Nodeid"]: v["value"].get("data") or {} for v in values}
+                category = TV_MENU_CATEGORIES.get(data.get(TV_MENU_STYLE, {}).get("activenode_id"), "video")
+                style = data.get(TV_MENU_VIDEO_STYLE, {}).get("selected_item", 1)
+                # Follow audio cannot be mirrored (no audio data), so it falls back to Standard on video.
+                params = TV_VIDEO_STYLES.get(style if category == "video" else 1, TV_VIDEO_STYLES[1])
+                bri = data.get(TV_MENU_BRIGHTNESS, {}).get("value", 10)
+                sat = data.get(TV_MENU_SATURATION, {}).get("value", 0)
+                return {
+                    **params,
+                    "category": category,
+                    "style": style,
+                    "brightness_factor": min(10, max(0, bri)) / 10 if bri <= 10 else 1.0,  # 255 = not set
+                    "saturation": params["saturation"] * (1 + 0.15 * max(-2, min(2, sat))),
+                }
+            except requests.RequestException:
                 return None
-            data = {v["value"]["Nodeid"]: v["value"].get("data") or {} for v in values}
-            category = TV_MENU_CATEGORIES.get(data.get(TV_MENU_STYLE, {}).get("activenode_id"), "video")
-            style = data.get(TV_MENU_VIDEO_STYLE, {}).get("selected_item", 1)
-            # Follow audio cannot be mirrored (no audio data), so it falls back to Standard on video.
-            params = TV_VIDEO_STYLES.get(style if category == "video" else 1, TV_VIDEO_STYLES[1])
-            bri = data.get(TV_MENU_BRIGHTNESS, {}).get("value", 10)
-            sat = data.get(TV_MENU_SATURATION, {}).get("value", 0)
-            return {
-                **params,
-                "category": category,
-                "style": style,
-                "brightness_factor": min(10, max(0, bri)) / 10 if bri <= 10 else 1.0,  # 255 = not set
-                "saturation": params["saturation"] * (1 + 0.15 * max(-2, min(2, sat))),
-            }
+            except Exception as exc:  # noqa: BLE001 - an odd answer from the TV must not end this loop
+                _LOGGER.debug("could not read the TV Ambilight style: %r", exc)
+                return None
 
+        wait = TV_STYLE_POLL_S
         while True:
             if self.settings.get("source") == "tv_style":
                 tv = await self.hass.async_add_executor_job(fetch)
                 if tv and tv != self.settings.get("tv"):
                     self.settings["tv"] = tv
                     self.notify()
-            await asyncio.sleep(TV_STYLE_POLL_S)
+                # A TV that is off or unreachable is asked less and less often, up to every 30 s.
+                wait = TV_STYLE_POLL_S if tv else min(TV_BACKOFF_MAX_S, wait * 2)
+            else:
+                wait = TV_STYLE_POLL_S
+            await asyncio.sleep(wait)
 
     # ---- average screen color (for dashboards) -------------------------
     def start_color_poll(self) -> None:
         self.entry.async_create_background_task(self.hass, self._color_loop(), f"{DOMAIN}_tv_color")
         self.entry.async_create_background_task(self.hass, self._tv_style_loop(), f"{DOMAIN}_tv_style")
         self.entry.async_create_background_task(self.hass, self._channel_refresh_loop(), f"{DOMAIN}_channels")
+
+    @staticmethod
+    def _average_color(layer: dict) -> tuple[int, int, int] | None:
+        px = [c for side in layer.values() for c in side.values()]
+        if not px:
+            return None
+        return tuple(round(sum(c[k] for c in px) / len(px)) for k in ("r", "g", "b"))
 
     async def _color_loop(self) -> None:
         import requests
@@ -322,22 +642,48 @@ class Manager:
         session = requests.Session()
         session.auth = HTTPDigestAuth(self.entry.data["tv_user"], self.entry.data["tv_pass"])
         session.verify = False
-        url = f"https://{self.entry.data['tv_host']}:1926/6/ambilight/measured"
+        base = f"https://{self.entry.data['tv_host']}:1926/6"
 
         def fetch() -> tuple[int, int, int] | None:
+            """The average Ambilight color, or None when the TV is off, in standby or does not answer."""
             try:
-                layer = session.get(url, timeout=2).json()["layer1"]
-            except (requests.RequestException, ValueError, KeyError):
+                power = session.get(f"{base}/powerstate", timeout=2)
+                if power.status_code == 401:
+                    self.hass.loop.call_soon_threadsafe(self.auth_failed, "tv")
+                    return None
+                if power.ok:
+                    try:
+                        if str(power.json().get("powerstate", "")).lower() == "standby":
+                            return None
+                    except ValueError:
+                        pass  # a TV without this endpoint is judged by the Ambilight read alone
+                resp = session.get(f"{base}/ambilight/measured", timeout=2)
+                if resp.status_code == 401:
+                    self.hass.loop.call_soon_threadsafe(self.auth_failed, "tv")
+                    return None
+                return self._average_color(resp.json()["layer1"])
+            except requests.RequestException:
                 return None
-            px = [c for side in layer.values() for c in side.values()]
-            return tuple(round(sum(c[k] for c in px) / len(px)) for k in ("r", "g", "b"))
+            except Exception as exc:  # noqa: BLE001 - an odd answer from the TV must not end this loop
+                _LOGGER.debug("could not read the average Ambilight color: %r", exc)
+                return None
 
+        wait = 1.0
         while True:
-            color = await self.hass.async_add_executor_job(fetch)
-            if color != self.tv_color:
-                self.tv_color = color
+            # While streaming, the stream's own reads are used instead of asking the TV a second time.
+            layer = self.streamer.fresh_layer()
+            color = self._average_color(layer) if layer else await self.hass.async_add_executor_job(fetch)
+            changed = color != self.tv_color
+            self.tv_color = color
+            self._tv_misses = 0 if color else self._tv_misses + 1
+            online = bool(color) or (self.tv_online and self._tv_misses < 3)  # one lost answer is not "off"
+            if online != self.tv_online:
+                self.tv_online, changed = online, True
+                self._evaluate_auto()
+            if changed:
                 self.notify()
-            await asyncio.sleep(1)
+            wait = 1.0 if color else min(TV_BACKOFF_MAX_S, wait * 2)  # back off while the TV does not answer
+            await asyncio.sleep(wait)
 
     # ---- non-Hue lights --------------------------------------------------
     def _extra_lights(self) -> list[dict]:
@@ -349,6 +695,12 @@ class Manager:
         if not lights or self._extra_task:
             return
         self._extra_task = self.hass.async_create_background_task(self._drive_extra(lights), f"{DOMAIN}_extra_lights")
+        self._extra_task.add_done_callback(self._extra_done)
+
+    def _extra_done(self, task: asyncio.Task) -> None:
+        # A crashed driver would otherwise leave the non-Hue lights dead without a word.
+        if not task.cancelled() and (exc := task.exception()) is not None:
+            _LOGGER.error("Driving the non-Hue lights stopped: %r", exc, exc_info=exc)
 
     @callback
     def _restart_extra(self) -> None:
@@ -374,47 +726,146 @@ class Manager:
 
     async def _drive_extra(self, lights: list[dict]) -> None:
         entity_ids = [light["entity_id"] for light in lights]
+        caps = [self._light_caps(e) for e in entity_ids]
         async with self._extra_lock:
-            await self.hass.services.async_call(
-                "scene", "create", {"scene_id": f"{DOMAIN}_restore", "snapshot_entities": entity_ids}, blocking=True
-            )
+            try:
+                await self.hass.services.async_call(
+                    "scene", "create", {"scene_id": f"{DOMAIN}_restore", "snapshot_entities": entity_ids}, blocking=True
+                )
+            except Exception as exc:  # noqa: BLE001 - e.g. the scene integration is not loaded
+                # Without a snapshot the lights could not be put back, so they are left alone.
+                _LOGGER.warning("Not driving the non-Hue lights, their state could not be saved for restoring: %s", exc)
+                return
             self._snapshot = True
         next_due = [0.0] * len(lights)
         sent: list[tuple | None] = [None] * len(lights)
         first = [True] * len(lights)
+        smooth: list[list[float] | None] = [None] * len(lights)  # a second, slower low-pass for these slow lights
+        low_since: list[float | None] = [None] * len(lights)
+        sent_vals: list[tuple | None] = [None] * len(lights)  # (brightness, rgb) of the last color command
+        split = [c["kind"] != "onoff" and self._sends_separately(light) for light, c in zip(lights, caps)]
+        split_last: list[dict | None] = [None] * len(lights)  # what a split light was last sent
+        split_call: list[asyncio.Task | None] = [None] * len(lights)
+        last = time.monotonic()
         while True:
             now = time.monotonic()
+            dt, last = now - last, now
             out = self.streamer.extra_out
             for j, light in enumerate(lights):
-                if j >= len(out) or now < next_due[j]:
+                if j >= len(out):
+                    continue
+                # Regular lights cannot follow the 50 Hz stream: smooth it again (white-only lights, which
+                # are mostly Zigbee, flicker and jump on small fast steps, so they get a slower filter).
+                kind = caps[j]["kind"]
+                tau = EXTRA_SMOOTHING.get(light.get("smoothing", "auto")) or (
+                    (0.4 if caps[j]["gamut_sat"] < 1 else 0.2) if kind == "color" else 0.8
+                )
+                a = 1 - math.exp(-dt / tau) if dt > 0 else 0.0
+                prev = smooth[j]
+                smooth[j] = list(out[j]) if prev is None else [p + (o - p) * a for p, o in zip(prev, out[j])]
+                if now < next_due[j]:
                     continue
                 next_due[j] = now + 1 / light["update_hz"]
-                rgb = out[j]
-                level = max(rgb)
-                bri = round(level * 255)
-                color = tuple(round(v / level * 255) for v in rgb) if level > 1e-3 else (255, 255, 255)
-                effect = light.get("effect")
-                # Skip changes the eye won't notice; a light that smooths on its own wants fine steps.
-                key = (bri, tuple(c // 2 for c in color)) if effect else (bri // 4, tuple(c // 8 for c in color))
+                effect = light.get("effect") if kind == "color" else None
+                rgb = smooth[j]
+                if kind == "color":
+                    rgb = limit_saturation(rgb, light.get("max_saturation") or caps[j]["gamut_sat"])
+                key, service, fields = extra_command(caps[j], rgb, bool(effect))
+                if service == "turn_off" and kind != "onoff" and not effect:
+                    # Do not power-cycle the light on every dark moment (it comes back at its own brightness):
+                    # stay at the lowest level first and only switch off if the scene stays dark.
+                    low_since[j] = low_since[j] or now
+                    if now - low_since[j] < 1.5:
+                        service, fields = "turn_on", {"brightness": 1}
+                        key = (key, "dim")
+                else:
+                    low_since[j] = None
+                if split_call[j] and not split_call[j].done():
+                    continue  # still busy with the last update: skip this one instead of queueing up or overtaking it
+                if split[j] and service == "turn_on" and not effect:
+                    fade = 0.8 if first[j] else min(max(light["transition"], 1 / light["update_hz"]), 2 / light["update_hz"])
+                    target = limit_saturation(out[j], light.get("max_saturation") or caps[j]["gamut_sat"]) if kind == "color" else out[j]
+                    goal = extra_command(caps[j], target)[2]
+                    if split_last[j] and goal.get("brightness", 0) >= 10 and _color_change(split_last[j], goal)[1]:
+                        # Scene cut: go to the new color in one go, not in several big steps along the low-pass.
+                        fields = {**goal, "brightness": fields["brightness"]}
+                        scale = max(smooth[j]) / max(out[j])
+                        smooth[j] = [v * scale for v in out[j]]
+                    calls, hold = split_command(split_last[j], fields, fade)
+                    next_due[j] = max(next_due[j], now + hold)
+                    if calls:
+                        split_last[j] = {**(split_last[j] or {}), **{k: v for c in calls for k, v in c.items()}}
+                        split_call[j] = self.hass.async_create_task(self._send_in_order(light["entity_id"], calls))
+                        self._extra_calls.add(split_call[j])
+                        split_call[j].add_done_callback(self._extra_calls.discard)
+                    first[j], sent[j] = False, key
+                    continue
+                split_last[j] = None  # off (or an effect): the next update has to switch it on again
                 if key == sent[j]:
                     continue
+                if kind == "color" and service == "turn_on" and not effect and sent_vals[j] is not None:
+                    # Color lights (Zigbee ones above all) flicker when they get many small steps: each command makes
+                    # them pulse. Only send once brightness or color moved by a visible amount.
+                    if not _worth_sending(sent_vals[j], fields):
+                        continue
+                sent_vals[j] = (fields["brightness"], tuple(fields["rgb_color"])) if service == "turn_on" and "rgb_color" in fields else None
                 sent[j] = key
                 # The first command fades in from the light's own state instead of jumping.
-                data = {"entity_id": light["entity_id"], "transition": max(light["transition"], 0.8) if first[j] else light["transition"]}
+                data = {"entity_id": light["entity_id"], "transition": max(light["transition"], 0.8) if first[j] else max(light["transition"], 1 / light["update_hz"])}
                 if effect:
                     data["transition"] = 0  # the effect does its own transitions
                     if first[j]:
                         data["effect"] = effect
                 first[j] = False
-                if bri < 3 and not effect:
-                    service = "turn_off"
-                else:  # turning off would end the effect, so such a light only gets very dim
-                    service = "turn_on"
-                    data.update(rgb_color=list(color), brightness=max(1, bri))
+                if service == "turn_on":
+                    data.update(fields)
+                if caps[j]["kind"] == "onoff":
+                    data.pop("transition", None)  # a plain switch has no fades
                 call = self.hass.async_create_task(self.hass.services.async_call("light", service, data))
                 self._extra_calls.add(call)
                 call.add_done_callback(self._extra_calls.discard)
             await asyncio.sleep(0.05)
+
+    async def _send_in_order(self, entity_id: str, calls: list[dict]) -> None:
+        for data in calls:
+            await self.hass.services.async_call("light", "turn_on", {"entity_id": entity_id, **data}, blocking=True)
+
+    def _light_caps(self, entity_id: str) -> dict:
+        return light_caps(self.hass.states.get(entity_id), self._matter_white_only(entity_id))
+
+    def _matter_white_only(self, entity_id: str) -> bool:
+        """A Matter light whose device type is "color temperature light" but that may also list xy as a color mode.
+
+        IKEA's tunable white bulbs do: they accept a color and jump to some white near it, without a fade.
+        """
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is None or entry.platform != "matter" or not entry.device_id:
+            return False
+        device = dr.async_get(self.hass).async_get(entry.device_id)
+        if device is None:
+            return False
+        try:
+            # Not a public API of the Matter integration, so any change there only loses this correction.
+            from homeassistant.components.matter.helpers import get_node_from_device_entry
+
+            node = get_node_from_device_entry(self.hass, device)
+            types = {t.device_type for endpoint in node.endpoints.values() for t in endpoint.device_types}
+        except Exception as exc:  # noqa: BLE001
+            _LOGGER.debug("Could not read the Matter device type of %s: %s", entity_id, exc)
+            return False
+        return MATTER_COLOR_TEMP_LIGHT in types and MATTER_COLOR_LIGHT not in types
+
+    def _sends_separately(self, light: dict) -> bool:
+        choice = light.get("separate", "auto")
+        return choice == "on" or (choice != "off" and self._fades_one_thing(light["entity_id"]))
+
+    def _fades_one_thing(self, entity_id: str) -> bool:
+        """An IKEA light on Zigbee (see split_command). Its Matter / Thread version does not go through Zigbee2MQTT."""
+        entry = er.async_get(self.hass).async_get(entity_id)
+        if entry is None or entry.platform not in ZIGBEE_PLATFORMS or not entry.device_id:
+            return False
+        device = dr.async_get(self.hass).async_get(entry.device_id)
+        return bool(device and "ikea" in (device.manufacturer or "").lower())
 
     async def _restore_extra(self) -> None:
         if self._snapshot:

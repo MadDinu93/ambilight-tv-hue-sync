@@ -14,7 +14,6 @@ class AmbiHueEntity(Entity):
     _attr_should_poll = False
 
     def __init__(self, entry, key: str):
-        self._entry = entry
         self._mgr = entry.runtime_data
         self._attr_unique_id = f"{entry.entry_id}_{key}"
         self._attr_translation_key = key

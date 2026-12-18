@@ -15,6 +15,8 @@ import warnings
 import requests
 from requests.auth import HTTPDigestAuth
 
+from . import hue_http
+
 warnings.filterwarnings("ignore", message="Unverified HTTPS request")
 
 # Shared secret every JointSpace v6 client uses to sign the pairing PIN (published in the Philips app).
@@ -71,19 +73,18 @@ def tv_pair_grant(host: str, pairing: dict, pin: str) -> tuple[str, str]:
     return pairing["id"], pairing["auth_key"]
 
 
-def hue_register(host: str) -> dict | None:
+def hue_register(host: str, fingerprint: str | None = None) -> dict | None:
     """Create an app key with an entertainment client key. None = link button not pressed."""
-    r = requests.post(
+    r = hue_http.session(None, fingerprint).post(
         f"https://{host}/api",
         json={"devicetype": "ambilight_hue_stream#homeassistant", "generateclientkey": True},
-        verify=False,
         timeout=10,
     ).json()
     if r and "success" in r[0]:
         user = r[0]["success"]["username"]
-        appid = requests.get(
-            f"https://{host}/auth/v1", headers={"hue-application-key": user}, verify=False, timeout=10
-        ).headers.get("hue-application-id")
+        appid = hue_http.session(user, fingerprint).get(f"https://{host}/auth/v1", timeout=10).headers.get(
+            "hue-application-id"
+        )
         if not appid:
             raise ApiError("bridge did not return hue-application-id")
         return {"username": user, "clientkey": r[0]["success"]["clientkey"], "appid": appid}
@@ -92,11 +93,8 @@ def hue_register(host: str) -> dict | None:
     raise ApiError(f"bridge registration failed: {r}")
 
 
-def hue_entertainment_areas(host: str, user: str) -> dict[str, str]:
-    data = requests.get(
-        f"https://{host}/clip/v2/resource/entertainment_configuration",
-        headers={"hue-application-key": user},
-        verify=False,
-        timeout=10,
+def hue_entertainment_areas(host: str, user: str, fingerprint: str | None = None) -> dict[str, str]:
+    data = hue_http.session(user, fingerprint).get(
+        f"https://{host}/clip/v2/resource/entertainment_configuration", timeout=10
     ).json()["data"]
     return {c["id"]: c["metadata"]["name"] for c in data}

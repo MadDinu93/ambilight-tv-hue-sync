@@ -9,14 +9,19 @@ import requests
 import voluptuous as vol
 
 from homeassistant.components import zeroconf as ha_zeroconf
-from homeassistant.config_entries import ConfigFlow, ConfigFlowResult
+from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.core import callback
 from homeassistant.helpers.selector import SelectOptionDict, SelectSelector, SelectSelectorConfig, SelectSelectorMode
 
-from . import api, discovery
+from . import api, discovery, hue_http
 from .const import (
+    AUTO_HDMI,
+    AUTO_OFF,
+    AUTO_TV_ON,
     CONF_ADB,
     CONF_ENT_ID,
     CONF_HUE_APPID,
+    CONF_HUE_CERT,
     CONF_HUE_CLIENTKEY,
     CONF_HUE_HOST,
     CONF_HUE_USER,
@@ -24,6 +29,9 @@ from .const import (
     CONF_TV_PASS,
     CONF_TV_USER,
     DOMAIN,
+    OPT_AUTO,
+    OPT_PRESET_PREFIX,
+    SOURCE_KEYS,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -34,8 +42,16 @@ CONF_HUE_CHOICE = "hue_choice"
 CONF_RESCAN = "rescan"
 
 
+NO_PRESET = "none"
+
+
 class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
     VERSION = 1
+
+    @staticmethod
+    @callback
+    def async_get_options_flow(config_entry: ConfigEntry) -> OptionsFlow:
+        return AmbiHueOptionsFlow()
 
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
@@ -129,22 +145,34 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
                 return await self.async_step_hue_link()
         return self.async_show_form(step_id="tv_pin", data_schema=vol.Schema({vol.Required("pin"): str}), errors=errors)
 
+    async def _register_hue(self, host: str) -> tuple[dict | None, str | None]:
+        """Link to the bridge (the button must have been pressed) and remember its certificate.
+
+        Returns the new entry data, or None and the error to show.
+        """
+        try:
+            fingerprint = await self.hass.async_add_executor_job(hue_http.fetch_fingerprint, host)
+            key = await self.hass.async_add_executor_job(api.hue_register, host, fingerprint)
+        except (api.ApiError, requests.RequestException, OSError) as exc:
+            _LOGGER.warning("Hue registration failed: %s", exc)
+            return None, "hue_unreachable"
+        if key is None:
+            return None, "link_button"
+        return {
+            CONF_HUE_USER: key["username"],
+            CONF_HUE_CLIENTKEY: key["clientkey"],
+            CONF_HUE_APPID: key["appid"],
+            CONF_HUE_CERT: fingerprint,
+        }, None
+
     async def async_step_hue_link(self, user_input=None) -> ConfigFlowResult:
         errors = {}
         if user_input is not None:
-            try:
-                key = await self.hass.async_add_executor_job(api.hue_register, self._data[CONF_HUE_HOST])
-            except (api.ApiError, requests.RequestException) as exc:
-                _LOGGER.warning("Hue registration failed: %s", exc)
-                errors["base"] = "hue_unreachable"
-            else:
-                if key is None:
-                    errors["base"] = "link_button"
-                else:
-                    self._data[CONF_HUE_USER] = key["username"]
-                    self._data[CONF_HUE_CLIENTKEY] = key["clientkey"]
-                    self._data[CONF_HUE_APPID] = key["appid"]
-                    return await self.async_step_area()
+            data, error = await self._register_hue(self._data[CONF_HUE_HOST])
+            if data:
+                self._data.update(data)
+                return await self.async_step_area()
+            errors["base"] = error
         return self.async_show_form(step_id="hue_link", data_schema=vol.Schema({}), errors=errors)
 
     async def async_step_area(self, user_input=None) -> ConfigFlowResult:
@@ -154,10 +182,138 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
             self._abort_if_unique_id_configured()
             return self.async_create_entry(title=f"Ambilight TV + Hue Sync: {self._areas[user_input[CONF_ENT_ID]]}", data=self._data)
         self._areas = await self.hass.async_add_executor_job(
-            api.hue_entertainment_areas, self._data[CONF_HUE_HOST], self._data[CONF_HUE_USER]
+            api.hue_entertainment_areas, self._data[CONF_HUE_HOST], self._data[CONF_HUE_USER], self._data.get(CONF_HUE_CERT)
         )
         if not self._areas:
             return self.async_abort(reason="no_areas")
         return self.async_show_form(
             step_id="area", data_schema=vol.Schema({vol.Required(CONF_ENT_ID): vol.In(self._areas)})
         )
+
+    # ---- the TV or the bridge no longer accepts us ---------------------------
+    async def async_step_reauth(self, entry_data: dict[str, Any]) -> ConfigFlowResult:
+        self._reauth_entry = self._get_reauth_entry()
+        self._data = dict(self._reauth_entry.data)
+        self._pairing = None
+        reason = self.context.get("reauth_reason")
+        if reason == "tv":
+            return await self.async_step_reauth_tv()
+        if reason == "hue":
+            return await self.async_step_reauth_hue()
+        if reason == "cert":
+            return await self.async_step_reauth_cert()
+        return self.async_show_menu(step_id="reauth", menu_options=["reauth_tv", "reauth_hue", "reauth_cert"])
+
+    async def async_step_reauth_tv(self, user_input=None) -> ConfigFlowResult:
+        errors = {}
+        host = self._data[CONF_TV_HOST]
+        if user_input is not None and self._pairing:
+            try:
+                user, password = await self.hass.async_add_executor_job(
+                    api.tv_pair_grant, host, self._pairing, user_input["pin"].strip()
+                )
+            except (api.ApiError, requests.RequestException) as exc:
+                _LOGGER.warning("TV pairing grant failed: %s", exc)
+                errors["base"] = "bad_pin"
+                self._pairing = None  # the PIN is used up: the TV shows a new one
+            else:
+                return self.async_update_reload_and_abort(
+                    self._reauth_entry, data_updates={CONF_TV_USER: user, CONF_TV_PASS: password}
+                )
+        if self._pairing is None:
+            try:
+                self._pairing = await self.hass.async_add_executor_job(api.tv_pair_request, host)
+            except (api.ApiError, requests.RequestException) as exc:
+                _LOGGER.warning("TV pairing request failed: %s", exc)
+                errors["base"] = "tv_unreachable"
+        return self.async_show_form(step_id="reauth_tv", data_schema=vol.Schema({vol.Required("pin"): str}), errors=errors)
+
+    async def async_step_reauth_hue(self, user_input=None) -> ConfigFlowResult:
+        errors = {}
+        if user_input is not None:
+            data, error = await self._register_hue(self._data[CONF_HUE_HOST])
+            if data:
+                return self.async_update_reload_and_abort(self._reauth_entry, data_updates=data)
+            errors["base"] = error
+        return self.async_show_form(step_id="reauth_hue", data_schema=vol.Schema({}), errors=errors)
+
+    async def async_step_reauth_cert(self, user_input=None) -> ConfigFlowResult:
+        host = self._data[CONF_HUE_HOST]
+        try:
+            fingerprint = await self.hass.async_add_executor_job(hue_http.fetch_fingerprint, host)
+        except OSError as exc:
+            _LOGGER.warning("Could not read the Hue bridge certificate: %s", exc)
+            return self.async_show_form(
+                step_id="reauth_cert",
+                data_schema=vol.Schema({}),
+                errors={"base": "hue_unreachable"},
+                description_placeholders={"fingerprint": "?"},
+            )
+        if user_input is not None:
+            return self.async_update_reload_and_abort(self._reauth_entry, data_updates={CONF_HUE_CERT: fingerprint})
+        shown = ":".join(fingerprint[i : i + 2] for i in range(0, 32, 2)).upper() + "..."
+        return self.async_show_form(
+            step_id="reauth_cert", data_schema=vol.Schema({}), description_placeholders={"fingerprint": shown}
+        )
+
+    # ---- the TV or the bridge got another IP address ----------------------------
+    async def async_step_reconfigure(self, user_input=None) -> ConfigFlowResult:
+        entry = self._get_reconfigure_entry()
+        errors = {}
+        if user_input is not None:
+            tv, hue = user_input[CONF_TV_HOST].strip(), user_input[CONF_HUE_HOST].strip()
+            tv_info = await self.hass.async_add_executor_job(discovery.probe_tv, tv)
+            bridge_info = await self.hass.async_add_executor_job(discovery.probe_bridge, hue)
+            updates: dict[str, Any] = {CONF_TV_HOST: tv, CONF_HUE_HOST: hue}
+            if not tv_info or not tv_info["compatible"]:
+                errors["base"] = "tv_not_found"
+            elif not bridge_info or not bridge_info["compatible"]:
+                errors["base"] = "bridge_not_found"
+            elif hue != entry.data[CONF_HUE_HOST]:
+                try:  # another address: the certificate is read again
+                    updates[CONF_HUE_CERT] = await self.hass.async_add_executor_job(hue_http.fetch_fingerprint, hue)
+                except OSError:
+                    errors["base"] = "bridge_not_found"
+            if not errors:
+                return self.async_update_reload_and_abort(
+                    entry, unique_id=f"{tv}_{entry.data[CONF_ENT_ID]}", data_updates=updates
+                )
+        return self.async_show_form(
+            step_id="reconfigure",
+            data_schema=vol.Schema(
+                {
+                    vol.Required(CONF_TV_HOST, default=entry.data[CONF_TV_HOST]): str,
+                    vol.Required(CONF_HUE_HOST, default=entry.data[CONF_HUE_HOST]): str,
+                }
+            ),
+            errors=errors,
+        )
+
+
+class AmbiHueOptionsFlow(OptionsFlow):
+    """Start / stop by themselves, and a preset for each TV input."""
+
+    async def async_step_init(self, user_input=None) -> ConfigFlowResult:
+        entry = self.config_entry
+        if user_input is not None:
+            return self.async_create_entry(data={k: v for k, v in user_input.items() if v != NO_PRESET})
+        mgr = getattr(entry, "runtime_data", None)
+        has_adb = bool(mgr.adb) if mgr else bool(entry.data.get(CONF_ADB, True))
+        modes = [AUTO_OFF, AUTO_TV_ON] + ([AUTO_HDMI] if has_adb else [])
+        current = entry.options.get(OPT_AUTO, AUTO_OFF)
+        schema: dict = {
+            vol.Required(OPT_AUTO, default=current if current in modes else AUTO_OFF): SelectSelector(
+                SelectSelectorConfig(options=modes, translation_key="auto_mode", mode=SelectSelectorMode.DROPDOWN)
+            )
+        }
+        if has_adb and mgr:
+            presets = [SelectOptionDict(value=NO_PRESET, label="-")] + [
+                SelectOptionDict(value=pid, label=p["name"]) for pid, p in mgr.presets.items()
+            ]
+            for key in SOURCE_KEYS:
+                name = OPT_PRESET_PREFIX + key
+                value = entry.options.get(name, NO_PRESET)
+                schema[vol.Required(name, default=value if value in mgr.presets else NO_PRESET)] = SelectSelector(
+                    SelectSelectorConfig(options=presets, mode=SelectSelectorMode.DROPDOWN)
+                )
+        return self.async_show_form(step_id="init", data_schema=vol.Schema(schema))

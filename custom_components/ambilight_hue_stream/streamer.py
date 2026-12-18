@@ -13,7 +13,9 @@ import requests
 from requests.auth import HTTPDigestAuth
 
 from .const import CHROMA_FULL_LEVEL, DARK_CONTENT_LEVELS, DARK_LEVEL, SEND_HZ, TV_GIVEUP_S
-from .dtls import DTLSClient
+from . import hue_http
+from .dtls import DTLSClient, DTLSError
+from .hue_http import HueAuthError
 from .zones import ZoneSampler
 
 _LOGGER = logging.getLogger(__name__)
@@ -21,6 +23,7 @@ _LOGGER = logging.getLogger(__name__)
 # A new session must not snapshot the lights while the previous one is still restoring them.
 _RESTORE_LOCK = threading.Lock()
 RESTORE_FADE_S = 0.8
+RECONNECT_GIVEUP_S = 120  # how long to keep trying to get the Hue session back (a bridge restart takes about a minute)
 FADE_IN_S = 0.8  # crossfade from the lights' own color to the streamed one when a session starts
 
 
@@ -89,12 +92,15 @@ class _Smoother:
     """Time-based smoothing with separate time constants for brightness and hue."""
 
     def __init__(self, n: int):
+        self._reset(n)
+
+    def _reset(self, n: int) -> None:
         self.lum = [0.0] * n
         self.hue = [[1.0, 1.0, 1.0] for _ in range(n)]
 
     def step(self, targets: list[list[float]], dt: float, tau_c: float, tau_l: float) -> list[list[float]]:
         if len(targets) != len(self.lum):
-            self.__init__(len(targets))
+            self._reset(len(targets))
         ac, al = 1 - math.exp(-dt / tau_c), 1 - math.exp(-dt / tau_l)
         for j, t in enumerate(targets):
             tl, th = _split_luma(t)
@@ -117,13 +123,16 @@ class _NativeFilter:
     """Experimental: the TV's gamma -> YCbCr IIR -> sqrt chain, one state per light."""
 
     def __init__(self, n: int):
+        self._reset(n)
+
+    def _reset(self, n: int) -> None:
         self.y, self.u, self.v = [0.0] * n, [0.0] * n, [0.0] * n
         self.primed = False
 
     def step(self, targets: list[list[float]], dt: float, gain: float) -> list[list[float]]:
         """Return linear-light-equivalent RGB so that tone() with the same gain yields sqrt(filtered)."""
         if len(targets) != len(self.y):
-            self.__init__(len(targets))
+            self._reset(len(targets))
         g2 = gain * gain
         frames = max(dt, 0.001) / HAL_FRAME_S  # time based: the time constants hold even if the loop slips
         a_c = 1 - (1 - HAL_RATE_C) ** frames
@@ -172,6 +181,9 @@ class _Ramp:
     """
 
     def __init__(self, n: int):
+        self._reset(n)
+
+    def _reset(self, n: int) -> None:
         self.out = [[0.0, 0.0, 0.0] for _ in range(n)]
         self.start = [list(o) for o in self.out]
         self.target = [list(o) for o in self.out]
@@ -183,7 +195,7 @@ class _Ramp:
     def step(self, now: float, targets: list[list[float]], delay: float) -> list[list[float]]:
         n = len(targets)
         if n != len(self.out):
-            self.__init__(n)
+            self._reset(n)
         if delay <= 0.001 or not self._primed:
             self._primed = delay > 0.001 and bool(targets)
             self.out = [list(t) for t in targets]
@@ -204,6 +216,32 @@ class _Ramp:
         return self.out
 
 
+class _Lane:
+    """Smoothing, tone mapping and the native-delay ramp for one group of lights (the Hue ones, or the non-Hue ones)."""
+
+    def __init__(self) -> None:
+        self._n = -1
+        self._smoother, self._native, self._ramp = _Smoother(0), _NativeFilter(0), _Ramp(0)
+        self._primed = False
+
+    def step(self, targets: list[list[float]], now: float, dt: float, s: dict) -> list[list[float]]:
+        """The color each light should show now, from the sampled target colors and the live settings `s`."""
+        p = active_params(s)
+        tau_c = max(p["smoothing_color"], 1) / 1000
+        tau_l = max(p["smoothing_brightness"], 1) / 1000
+        delay = min(1.0, max(0.0, float(s.get("native_delay", 0)) / 100))
+        if len(targets) != self._n:
+            self._n, self._primed = len(targets), False
+        if s.get("smoothing_mode") == "native" and s["source"] == "video":
+            smoothed = self._native.step(targets, dt, s["gain"])
+        else:
+            if not self._primed:  # start at the first frame's color, not from black; the fade-in softens it
+                self._smoother.step(targets, 10.0, tau_c, tau_l)
+                self._primed = True
+            smoothed = self._smoother.step(targets, dt, tau_c, tau_l)
+        return self._ramp.step(now, [tone(rgb, s) for rgb in smoothed], delay)
+
+
 class Streamer:
     """Owns one streaming session at a time; start/stop are thread-safe."""
 
@@ -214,9 +252,12 @@ class Streamer:
         self.extra_out: list[list[float]] = []  # smoothed RGB (0..1, brightness applied) for those lights
         self._orig: dict[int, list[float]] = {}  # channel id -> RGB the light had before streaming
         self._pos: dict[int, tuple[float, float]] = {}  # channel id -> (x, z), refreshed from the bridge
+        self.on_auth_error: Callable[[str], None] | None = None  # called (from a thread) with "tv" or "hue"
+        self.reconnecting = False  # the Hue session ended and is being set up again
+        self.last_layer: tuple[float, dict] | None = None  # (time.monotonic, TV ring) of the latest read
         self._on_change = on_change
         self._lock = threading.Lock()
-        self._stop = threading.Event()
+        self._stop = threading.Event()  # replaced for every session, so a straggler thread of an old one cannot be revived
         self._thread: threading.Thread | None = None
         self.running = False
         self.error: str | None = None
@@ -226,12 +267,16 @@ class Streamer:
     def _cfg_url(self) -> str:
         return f"https://{self.cfg['hue_host']}/clip/v2/resource/entertainment_configuration/{self.cfg['entertainment_id']}"
 
-    @property
-    def _hue_headers(self) -> dict:
-        return {"hue-application-key": self.cfg["hue_user"]}
+    def _http(self):
+        """A session for the bridge, pinned to the certificate saved at setup."""
+        return hue_http.session_for(self.cfg)
+
+    def _auth_failed(self, which: str) -> None:
+        if self.on_auth_error:
+            self.on_auth_error(which)
 
     def channels(self) -> list[dict]:
-        data = requests.get(self._cfg_url, headers=self._hue_headers, verify=False, timeout=5).json()["data"][0]
+        data = hue_http.check_auth(self._http().get(self._cfg_url, timeout=5)).json()["data"][0]
         return [{"id": c["channel_id"], "x": c["position"]["x"], "z": c["position"]["z"]} for c in data["channels"]]
 
     def refresh_positions(self) -> list[dict]:
@@ -240,13 +285,20 @@ class Streamer:
         self._pos = {c["id"]: (c["x"], c["z"]) for c in chans}
         return chans
 
+    def fresh_layer(self, max_age_s: float = 2.0) -> dict | None:
+        """The TV ring the running stream read a moment ago, so that others need not ask the TV again."""
+        last = self.last_layer
+        if self.running and last and time.monotonic() - last[0] < max_age_s:
+            return last[1]
+        return None
+
     def start(self) -> None:
         with self._lock:
             if self.running:
                 return
-            self._stop.clear()
+            self._stop = stop = threading.Event()
             self.running, self.error, self.stats = True, None, {}
-            self._thread = threading.Thread(target=self._run, name="ambilight_hue_stream", daemon=True)
+            self._thread = threading.Thread(target=self._run, args=(stop,), name="ambilight_hue_stream", daemon=True)
             self._thread.start()
         self._on_change()
 
@@ -263,10 +315,8 @@ class Streamer:
         """Remember the on/brightness/color of the lights in the entertainment area (Hue does not restore them)."""
         snap: dict[str, dict] = {}
         try:
-            http = requests.Session()  # one connection: a TLS handshake per request is slow on the bridge
-            http.headers.update(self._hue_headers)
-            http.verify = False
-            area = http.get(self._cfg_url, timeout=5).json()["data"][0]
+            http = self._http()  # one connection: a TLS handshake per request is slow on the bridge
+            area = hue_http.check_auth(http.get(self._cfg_url, timeout=5)).json()["data"][0]
             wanted = {ref["rid"] for ref in area.get("light_services", [])}
             lights = http.get(f"https://{self.cfg['hue_host']}/clip/v2/resource/light", timeout=5).json()["data"]
             ent_owner = {e["id"]: e["owner"]["rid"] for e in http.get(
@@ -290,7 +340,12 @@ class Streamer:
                     if "dimming" in data:
                         state["dimming"] = {"brightness": max(1.0, data["dimming"]["brightness"])}
                     ct = data.get("color_temperature")
-                    if ct and ct.get("mirek_valid") and ct.get("mirek"):
+                    points = (data.get("gradient") or {}).get("points")
+                    if points:  # a gradient strip: restoring one color would flatten it
+                        state["gradient"] = {"points": [{"color": {"xy": pt["color"]["xy"]}} for pt in points]}
+                        if data["gradient"].get("mode"):
+                            state["gradient"]["mode"] = data["gradient"]["mode"]
+                    elif ct and ct.get("mirek_valid") and ct.get("mirek"):
                         state["color_temperature"] = {"mirek": ct["mirek"]}
                     elif "color" in data:
                         state["color"] = {"xy": data["color"]["xy"]}
@@ -302,30 +357,47 @@ class Streamer:
         return snap
 
     def _restore_lights(self, snap: dict[str, dict]) -> None:
-        for rid, state in snap.items():
-            try:
-                requests.put(
-                    self._light_url(rid),
-                    json={**state, "dynamics": {"duration": int(RESTORE_FADE_S * 1000)}},
-                    headers=self._hue_headers, verify=False, timeout=5,
-                )
-            except requests.RequestException as exc:
-                _LOGGER.warning("Could not restore Hue light %s: %s", rid, exc)
-
-    def _run(self) -> None:
-        with _RESTORE_LOCK:
-            snap = self._snapshot_lights()
+        http = self._http()  # one connection for all lights: a TLS handshake per light is slow on the bridge
         try:
-            self._stream()
+            for rid, state in snap.items():
+                try:
+                    http.put(
+                        self._light_url(rid),
+                        json={**state, "dynamics": {"duration": int(RESTORE_FADE_S * 1000)}},
+                        timeout=5,
+                    )
+                except requests.RequestException as exc:
+                    _LOGGER.warning("Could not restore Hue light %s: %s", rid, exc)
+        finally:
+            http.close()
+
+    def _run(self, stop: threading.Event) -> None:
+        snap: dict[str, dict] = {}
+        try:
+            with _RESTORE_LOCK:
+                snap = self._snapshot_lights()
+            self._stream(stop)
+        except HueAuthError as exc:
+            _LOGGER.warning("Ambilight TV + Hue Sync stopped: %s", exc)
+            self.error = "the Hue bridge no longer accepts this integration, it has to be linked again"
+            self._auth_failed("hue")
+        except requests.RequestException as exc:
+            if hue_http.is_cert_mismatch(exc):
+                self.error = "the Hue bridge shows a different certificate than the one saved at setup"
+                self._auth_failed("cert")
+            else:
+                self.error = str(exc)
+            _LOGGER.warning("Ambilight TV + Hue Sync stopped: %s", exc)
         except Exception as exc:  # noqa: BLE001 - surface any failure on the switch
             _LOGGER.warning("Ambilight TV + Hue Sync stopped: %s", exc)
             self.error = str(exc)
         finally:
-            self._stop.set()  # also ends the TV reader thread after a failure
+            stop.set()  # also ends the TV reader and the bridge watcher after a failure
             try:
-                requests.put(self._cfg_url, json={"action": "stop"}, headers=self._hue_headers, verify=False, timeout=5)
+                self._http().put(self._cfg_url, json={"action": "stop"}, timeout=5)
             except requests.RequestException:
                 pass
+            self.reconnecting = False
             self.running = False
             self.extra_out = []
             self._on_change()
@@ -336,10 +408,10 @@ class Streamer:
                     if not self.running:  # the bridge may still be settling from the stream; repeat once
                         self._restore_lights(snap)
 
-    def _stream(self) -> None:
+    def _stream(self, stop: threading.Event) -> None:
         cfg = self.cfg
         chans = self.refresh_positions()
-        latest: dict = {"hue": None, "extra": [], "t": time.time()}
+        latest: dict = {"hue": None, "extra": [], "t": time.monotonic()}
         reads: list[float] = []
         tv_base = f"https://{cfg['tv_host']}:1926/6/ambilight"
 
@@ -348,13 +420,19 @@ class Streamer:
         def reader() -> None:
             s = requests.Session()
             s.auth, s.verify = HTTPDigestAuth(cfg["tv_user"], cfg["tv_pass"]), False
-            while not self._stop.is_set():
+            while not stop.is_set():
                 t0 = time.perf_counter()
                 try:
-                    layer = s.get(f"{tv_base}/measured", timeout=2).json()["layer1"]
+                    resp = s.get(f"{tv_base}/measured", timeout=2)
+                    if resp.status_code == 401:  # the TV no longer knows this pairing
+                        self._auth_failed("tv")
+                        stop.wait(5)
+                        continue
+                    layer = resp.json()["layer1"]
                 except (requests.RequestException, ValueError, KeyError):
-                    time.sleep(0.2)
+                    stop.wait(0.2)
                     continue
+                self.last_layer = (time.monotonic(), layer)
                 reads.append((time.perf_counter() - t0) * 1000)
                 s_ = self.settings
                 sat = active_params(s_)["saturation"]
@@ -366,47 +444,82 @@ class Streamer:
                 extra_zones = [None] * len(extra_pos)
                 latest["hue"] = sampler.sample(layer, hue_pos, mode, spread, count, hue_zones, sat)
                 latest["extra"] = sampler_extra.sample(layer, extra_pos, mode, spread, count, extra_zones, sat)
-                latest["t"] = time.time()
-                time.sleep(0.03)
+                latest["t"] = time.monotonic()
+                stop.wait(0.03)
 
         threading.Thread(target=reader, name="ambilight_hue_stream_tv", daemon=True).start()
 
-        r = requests.put(self._cfg_url, json={"action": "start"}, headers=self._hue_headers, verify=False, timeout=5)
-        if r.status_code != 200:
-            raise RuntimeError(f"bridge refused to start the entertainment area: {r.status_code} {r.text}")
-        client = DTLSClient(cfg["hue_host"], 2100, cfg["hue_appid"], bytes.fromhex(cfg["hue_clientkey"]))
-        client.connect()
+        def open_session() -> DTLSClient:
+            r = hue_http.check_auth(self._http().put(self._cfg_url, json={"action": "start"}, timeout=5))
+            if r.status_code != 200:
+                raise RuntimeError(f"bridge refused to start the entertainment area: {r.status_code} {r.text}")
+            new = DTLSClient(cfg["hue_host"], 2100, cfg["hue_appid"], bytes.fromhex(cfg["hue_clientkey"]))
+            try:
+                new.connect()
+            except Exception:
+                new.close()
+                raise
+            return new
+
+        client = open_session()
+        lost = threading.Event()  # set when the bridge no longer reports the area as streaming
+
+        def reopen() -> DTLSClient | None:
+            """Get the Hue session back. Keeps trying for a while, because a restarting bridge needs about a minute."""
+            deadline = time.monotonic() + RECONNECT_GIVEUP_S
+            self.reconnecting = True
+            self._on_change()
+            try:
+                while True:
+                    try:
+                        return open_session()
+                    except HueAuthError:
+                        raise
+                    except Exception as exc:  # noqa: BLE001 - the bridge may be down, or busy with another app
+                        if stop.is_set():
+                            return None
+                        if time.monotonic() > deadline:
+                            raise RuntimeError(f"could not get the Hue session back: {exc}") from exc
+                        stop.wait(3)
+            finally:
+                self.reconnecting = False
+                self._on_change()
+
+        def watch_bridge() -> None:
+            http = self._http()
+            bad = down = 0
+            while not stop.wait(5):
+                try:
+                    status = http.get(self._cfg_url, timeout=2).json()["data"][0].get("status")
+                except (requests.RequestException, ValueError, KeyError, IndexError):
+                    down += 1
+                    if down >= 4:  # unreachable for 20 s: the session has timed out on the bridge's side
+                        lost.set()
+                    continue
+                down = 0
+                bad = bad + 1 if status != "active" else 0
+                if bad >= 2:
+                    lost.set()
+
+        threading.Thread(target=watch_bridge, name="ambilight_hue_stream_watch", daemon=True).start()
         _LOGGER.info("Ambilight TV + Hue Sync started (%d channels)", len(chans))
 
         ent_id = cfg["entertainment_id"].encode()
-        hue_s, extra_s = _Smoother(len(chans)), _Smoother(0)
-        hue_r, extra_r = _Ramp(len(chans)), _Ramp(0)
-        hue_n, extra_n = _NativeFilter(len(chans)), _NativeFilter(0)
-        seq, last, last_stats = 0, time.time(), time.time()
-        t_start, primed = time.time(), False
+        hue_lane, extra_lane = _Lane(), _Lane()
+        period = 1 / SEND_HZ
+        seq, last, last_stats = 0, time.monotonic(), time.monotonic()
+        t_start = last
+        next_tick = last
+        last_reconnect = -1e9
         try:
-            while not self._stop.is_set():
-                now = time.time()
+            while not stop.is_set():
+                now = time.monotonic()
                 dt, last = now - last, now
                 if now - latest["t"] > TV_GIVEUP_S:
                     raise RuntimeError("TV stopped answering")
-                p = active_params(self.settings)
-                tau_c = max(p["smoothing_color"], 1) / 1000
-                tau_l = max(p["smoothing_brightness"], 1) / 1000
                 s = self.settings
                 if latest["hue"]:
-                    delay = min(1.0, max(0.0, float(s.get("native_delay", 0)) / 100))
-                    native_f = s.get("smoothing_mode") == "native" and s["source"] == "video"
-                    if native_f:
-                        smoothed = hue_n.step(latest["hue"], dt, s["gain"])
-                    else:
-                        if not primed:  # start at the first frame's color, not from black; the crossfade below softens it
-                            hue_s.step(latest["hue"], 10.0, tau_c, tau_l)
-                            extra_s.step(latest["extra"], 10.0, tau_c, tau_l)
-                            primed = True
-                        smoothed = hue_s.step(latest["hue"], dt, tau_c, tau_l)
-                    cur = [tone(rgb, s) for rgb in smoothed]
-                    cur = hue_r.step(now, cur, delay)
+                    cur = hue_lane.step(latest["hue"], now, dt, s)
                     k = min(1.0, (now - t_start) / FADE_IN_S)
                     if k < 1.0:
                         k = k * k * (3 - 2 * k)
@@ -418,23 +531,40 @@ class Streamer:
                         struct.pack(">BHHH", c["id"], *[min(65535, int(v * 65535)) for v in cur[j]])
                         for j, c in enumerate(chans)
                     )
-                    client.send(b"HueStream" + bytes([2, 0, seq & 255, 0, 0, 0, 0]) + ent_id + body)
+                    try:
+                        client.send(b"HueStream" + bytes([2, 0, seq & 255, 0, 0, 0, 0]) + ent_id + body)
+                        if seq % 10 == 0:
+                            client.check()
+                        if lost.is_set():
+                            raise DTLSError("the bridge no longer reports the entertainment area as streaming")
+                    except (DTLSError, OSError) as exc:
+                        # The bridge ended the session (it timed out, or another app took the area). Try once to
+                        # get it back; a second failure within 30 s means something keeps ending it.
+                        if now - last_reconnect < 30:
+                            raise RuntimeError(f"the Hue session keeps ending: {exc}") from exc
+                        _LOGGER.warning("Hue entertainment session ended (%s), reconnecting", exc)
+                        client.close()
+                        new_client = reopen()
+                        if new_client is None:  # stopped meanwhile
+                            break
+                        client = new_client
+                        lost.clear()
+                        last = last_reconnect = next_tick = time.monotonic()
                     seq += 1
                 if latest["extra"]:
-                    delay = min(1.0, max(0.0, float(s.get("native_delay", 0)) / 100))
-                    native_f = s.get("smoothing_mode") == "native" and s["source"] == "video"
-                    if native_f:
-                        smoothed_x = extra_n.step(latest["extra"], dt, s["gain"])
-                    else:
-                        smoothed_x = extra_s.step(latest["extra"], dt, tau_c, tau_l)
-                    cur_x = [tone(rgb, s) for rgb in smoothed_x]
-                    self.extra_out = extra_r.step(now, cur_x, delay)
+                    self.extra_out = extra_lane.step(latest["extra"], now, dt, s)
                 if now - last_stats > 10 and reads:
                     v = sorted(reads)
                     self.stats = {"tv_reads_per_s": round(len(v) / (now - last_stats), 1), "tv_read_median_ms": round(v[len(v) // 2])}
                     reads.clear()
                     last_stats = now
                     self._on_change()
-                time.sleep(1 / SEND_HZ)
+                # Sleep to a fixed schedule so the work above does not slow the stream below SEND_HZ.
+                next_tick += period
+                wait = next_tick - time.monotonic()
+                if wait > 0:
+                    stop.wait(wait)
+                else:
+                    next_tick = time.monotonic()  # fell behind: carry on from now instead of bursting
         finally:
             client.close()

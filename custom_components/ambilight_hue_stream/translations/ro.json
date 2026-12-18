@@ -1,0 +1,197 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Ambilight TV + Hue Sync",
+        "description": "Alege televizorul Philips și bridge-ul Hue pe care să le folosești. Dispozitive găsite în rețea (pornește mai întâi televizorul):\n\n**Televizoare**\n\n{tv_table}\n\n**Bridge-uri Hue**\n\n{bridge_table}\n\nAlege unul mai jos sau scrie o adresă (o adresă scrisă are prioritate față de selecție). Televizoarele Android / Google TV sunt compatibile; cele cu TitanOS nu au fost testate. După trimitere, pe televizor apare un PIN.",
+        "data": {
+          "tv_choice": "Televizor",
+          "tv_host": "Adresa IP a televizorului (opțional, are prioritate față de selecție)",
+          "hue_choice": "Bridge Hue",
+          "hue_host": "Adresa IP a bridge-ului Hue (opțional, are prioritate față de selecție)",
+          "adb_source": "Senzor pentru sursa TV prin ADB (televizorul cere o singură dată permisiunea de depanare)",
+          "rescan": "Scanează din nou rețeaua (bifează și trimite)"
+        }
+      },
+      "tv_pin": {
+        "title": "Asocierea cu televizorul",
+        "description": "Introdu PIN-ul afișat pe televizor.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "hue_link": {
+        "title": "Bridge Hue",
+        "description": "Apasă butonul de pe bridge-ul Hue, apoi trimite în cel mult 30 de secunde."
+      },
+      "area": {
+        "title": "Zonă de divertisment",
+        "data": {
+          "entertainment_id": "Zonă de divertisment"
+        }
+      },
+      "reauth": {
+        "title": "Asociază din nou",
+        "description": "Televizorul sau bridge-ul Hue nu mai acceptă Ambilight TV + Hue Sync. Alege ce vrei să configurezi din nou.",
+        "menu_options": {
+          "reauth_tv": "Asociază din nou televizorul (PIN)",
+          "reauth_hue": "Conectează din nou bridge-ul Hue (buton)",
+          "reauth_cert": "Ai încredere în noul certificat al bridge-ului Hue"
+        }
+      },
+      "reauth_tv": {
+        "title": "Asocierea cu televizorul",
+        "description": "Televizorul a respins asocierea salvată. Introdu PIN-ul afișat acum pe televizor.",
+        "data": {
+          "pin": "PIN"
+        }
+      },
+      "reauth_hue": {
+        "title": "Bridge Hue",
+        "description": "Bridge-ul a respins cheia salvată. Apasă butonul de pe bridge-ul Hue, apoi trimite în cel mult 30 de secunde."
+      },
+      "reauth_cert": {
+        "title": "Certificatul bridge-ului Hue",
+        "description": "Bridge-ul Hue prezintă acum alt certificat decât cel salvat la configurarea integrării. Este normal după o actualizare de firmware sau o resetare a bridge-ului, dar poate însemna și că altceva din rețeaua ta se dă drept bridge. Acceptă noul certificat doar dacă te așteptai la schimbare.\n\nAmprenta noului certificat (SHA-256, început): {fingerprint}"
+      },
+      "reconfigure": {
+        "title": "Schimbă adresele",
+        "description": "Introdu noile adrese IP ale televizorului și ale bridge-ului Hue. Ambele sunt verificate înainte de salvare.",
+        "data": {
+          "tv_host": "Adresa IP a televizorului",
+          "hue_host": "Adresa IP a bridge-ului Hue"
+        }
+      }
+    },
+    "error": {
+      "tv_unreachable": "Televizorul nu a putut fi contactat sau asocierea nu a putut începe.",
+      "bad_pin": "Asocierea a eșuat (PIN greșit sau expirat). Revino și începe din nou.",
+      "hue_unreachable": "Bridge-ul Hue nu a putut fi contactat.",
+      "link_button": "Butonul bridge-ului nu a fost apăsat. Apasă-l și trimite din nou.",
+      "no_tv": "Alege un televizor din listă sau scrie adresa lui IP.",
+      "no_bridge": "Alege un bridge Hue din listă sau scrie adresa lui IP.",
+      "tv_not_found": "Niciun televizor Philips compatibil nu răspunde la această adresă. Pornește televizorul și verifică adresa.",
+      "bridge_not_found": "Niciun bridge Hue compatibil nu răspunde la această adresă."
+    },
+    "abort": {
+      "already_configured": "Acest televizor și această zonă de divertisment sunt deja configurate.",
+      "no_areas": "Bridge-ul nu are zone de divertisment. Creează mai întâi una în aplicația Hue.",
+      "reauth_successful": "Asocierea a fost reînnoită.",
+      "reconfigure_successful": "Adresele au fost actualizate."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Ambilight TV + Hue Sync",
+        "description": "Pornește și oprește sincronizarea automat și alege un preset pentru fiecare intrare a televizorului. Intrarea TV este citită prin ADB, deci aceste alegeri necesită senzorul pentru sursa TV (ADB) activat.",
+        "data": {
+          "auto_mode": "Pornire și oprire automată",
+          "preset_hdmi1": "Preset pentru HDMI 1",
+          "preset_hdmi2": "Preset pentru HDMI 2",
+          "preset_hdmi3": "Preset pentru HDMI 3",
+          "preset_hdmi4": "Preset pentru HDMI 4",
+          "preset_app": "Preset pentru aplicații (ecranul principal Google TV, aplicații de streaming)",
+          "preset_other": "Preset pentru alte intrări (de exemplu tunerul TV)"
+        }
+      }
+    }
+  },
+  "selector": {
+    "auto_mode": {
+      "options": {
+        "off": "Dezactivat (pornire și oprire manuală sau prin automatizări)",
+        "tv_on": "Pornește când televizorul se aprinde, oprește la standby",
+        "hdmi": "Pornește când televizorul afișează o intrare HDMI, oprește la standby sau la altă intrare"
+      }
+    }
+  },
+  "entity": {
+    "button": {
+      "refresh_positions": {
+        "name": "Reîmprospătează pozițiile luminilor"
+      }
+    },
+    "switch": {
+      "stream": {
+        "name": "Sincronizare"
+      }
+    },
+    "select": {
+      "preset": {
+        "name": "Preset"
+      }
+    },
+    "number": {
+      "brightness": {
+        "name": "Luminozitate maximă"
+      }
+    },
+    "binary_sensor": {
+      "tv_reachable": {
+        "name": "Televizor accesibil"
+      }
+    },
+    "sensor": {
+      "tv_source": {
+        "name": "Sursa TV"
+      },
+      "tv_color": {
+        "name": "Culoarea TV"
+      },
+      "stream_status": {
+        "name": "Starea sincronizării",
+        "state": {
+          "streaming": "Sincronizează",
+          "reconnecting": "Se reconectează",
+          "stopped": "Oprită",
+          "error": "Eroare"
+        }
+      },
+      "tv_read_latency": {
+        "name": "Latența citirii de la TV"
+      },
+      "tv_read_rate": {
+        "name": "Citiri TV pe secundă"
+      }
+    }
+  },
+  "services": {
+    "activate_preset": {
+      "name": "Activează un preset",
+      "description": "Schimbă presetul Ambilight TV + Hue Sync (după nume sau id).",
+      "fields": {
+        "preset": {
+          "name": "Preset",
+          "description": "Numele presetului, de exemplu Game"
+        }
+      }
+    },
+    "start": {
+      "name": "Pornește sincronizarea",
+      "description": "Începe trimiterea culorilor Ambilight ale televizorului către luminile Hue."
+    },
+    "stop": {
+      "name": "Oprește sincronizarea",
+      "description": "Oprește transmiterea și readuce luminile la starea de dinainte."
+    },
+    "set_preset_value": {
+      "name": "Setează o valoare a unui preset",
+      "description": "Schimbă o setare a unui preset, de exemplu luminozitatea maximă. Schimbarea este salvată.",
+      "fields": {
+        "preset": {
+          "name": "Preset",
+          "description": "Numele sau id-ul presetului. Dacă rămâne gol, presetul activ."
+        },
+        "key": {
+          "name": "Setare",
+          "description": "Ce setare se schimbă."
+        },
+        "value": {
+          "name": "Valoare",
+          "description": "Noua valoare. Rămâne în intervalul permis de setare."
+        }
+      }
+    }
+  }
+}

@@ -27,18 +27,6 @@ NATIVE_ZONES: dict[int, tuple[int, ...]] = {
     8: (13, 14, 15),
     9: (15, 16, 17, 18),
 }
-NATIVE_ZONE_NAMES = {
-    0: "Bottom left",
-    1: "Left lower",
-    2: "Left upper",
-    3: "Top left",
-    4: "Top middle",
-    5: "Top right",
-    6: "Right upper",
-    7: "Right lower",
-    8: "Bottom right",
-    9: "Bottom middle",
-}
 
 
 def pixel_pos(side: str, i: int, n: int) -> tuple[float, float]:
