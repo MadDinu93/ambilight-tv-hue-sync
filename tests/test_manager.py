@@ -2,6 +2,7 @@
 
 import asyncio
 import types
+from datetime import timedelta
 from unittest.mock import Mock, patch
 
 import pytest
@@ -199,6 +200,48 @@ async def test_panel_follows_a_reloaded_entry(hass, integration):
 
     connection.subscriptions[1]()
     assert new.viewers == 0
+
+
+async def test_dashboards_can_follow_the_streamed_colors(hass, integration, services):
+    mgr = await running(hass)
+    mgr.hue_channels = [{"id": 0, "x": 0, "z": 0, "name": "Left"}, {"id": 1, "x": 1, "z": 0, "name": ""}]
+    mgr.streamer.hue_out = {0: [0.50004, 0.2, 0.0], 1: [1.0, 1.0, 1.0], 2: [1.0, 0.0, 0.0]}
+    mgr.tv_color = None
+    connection = Mock(subscriptions={})
+
+    def events():
+        return [c[0][0]["event"] for c in connection.send_message.call_args_list]
+
+    with patch.object(websocket, "COLORS_INTERVAL", timedelta(milliseconds=20)):
+        websocket.ws_colors(hass, connection, {"id": 1, "type": "x"})
+    assert events() == [{"running": True, "lights": [{"name": "Left", "rgb": [0.5, 0.2, 0.0]}], "tv": None}]  # lights without a name are left out
+
+    await asyncio.sleep(0.1)
+    assert len(events()) == 1  # nothing is sent while the colors stay the same
+    mgr.streamer.hue_out = {0: [0.1, 0.2, 0.3]}
+    await until(lambda: events()[-1]["lights"] == [{"name": "Left", "rgb": [0.1, 0.2, 0.3]}])
+    await mgr.async_stop()
+    await until(lambda: events()[-1] == {"running": False, "lights": [], "tv": None})
+
+    connection.subscriptions[1]()
+    count = len(events())
+    mgr.streamer.running, mgr.streamer.hue_out = True, {0: [1.0, 0.0, 0.0]}
+    await asyncio.sleep(0.1)
+    assert len(events()) == count
+    mgr.streamer.running = False
+
+
+async def test_dashboards_see_the_edges_of_the_tv(hass, integration):
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    mgr._tv_layer = {"left": {"0": {"r": 1, "g": 2, "b": 3}, "1": {"r": 4, "g": 5, "b": 6}}, "top": {"0": {"r": 7, "g": 8, "b": 9}}, "bottom": {}}
+    mgr.tv_color = (4, 5, 6)
+    assert mgr.tv_edges() == {"left": [[1, 2, 3], [4, 5, 6]], "top": [[7, 8, 9]]}
+    mgr.tv_color = None  # the TV is off
+    assert mgr.tv_edges() is None
+    mgr.tv_color, mgr._tv_layer = (1, 1, 1), {"left": {"0": {}}}
+    assert mgr.tv_edges() is None
 
 
 async def test_color_updates_do_not_reach_the_panel(hass, integration):

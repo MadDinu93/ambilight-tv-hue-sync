@@ -252,6 +252,7 @@ class Streamer:
         self.settings = settings  # live preset values, read every frame
         self.extra_positions: list[tuple[float, float]] = []  # non-Hue lights, set by the manager
         self.extra_out: list[list[float]] = []  # smoothed RGB (0..1, brightness applied) for those lights
+        self.hue_out: dict[int, list[float]] = {}  # channel id -> RGB (0..1, brightness applied) the Hue lights show now
         self._orig: dict[int, list[float]] = {}  # channel id -> RGB the light had before streaming
         self._pos: dict[int, tuple[float, float]] = {}  # channel id -> (x, z), refreshed from the bridge
         self._light_names: dict[str, str] = {}  # entertainment service id -> name
@@ -430,6 +431,7 @@ class Streamer:
             self.reconnecting = False
             self.running = False
             self.extra_out = []
+            self.hue_out = {}
             self._on_change()
             if snap:
                 with _RESTORE_LOCK:
@@ -582,6 +584,7 @@ class Streamer:
                             [o + k * (v - o) for o, v in zip(self._orig[c["id"]], cur[j])] if c["id"] in self._orig else cur[j]
                             for j, c in enumerate(chans)
                         ]
+                    self.hue_out = {c["id"]: cur[j] for j, c in enumerate(chans)}
                     body = b"".join(
                         struct.pack(">BHHH", c["id"], *[min(65535, int(v * 65535)) for v in cur[j]])
                         for j, c in enumerate(chans)

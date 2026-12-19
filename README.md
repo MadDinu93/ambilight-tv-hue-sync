@@ -178,6 +178,32 @@ data:
 
 Changing presets (and importing them) needs an administrator; starting, stopping and switching presets does not.
 
+### Live colors for custom cards
+
+While the stream runs, Home Assistant keeps showing the colors the Hue lights had before it. If you write your own dashboard card, it can subscribe to the real ones:
+
+```js
+const stop = await hass.connection.subscribeMessage(
+  (colors) => console.log(colors),
+  { type: "ambilight_hue_stream/colors" },
+);
+```
+
+A message arrives at once, and then at most 5 times per second, only when something changed:
+
+```json
+{
+  "running": true,
+  "lights": [{ "name": "Left lamp", "rgb": [0.5, 0.2, 0.0] }],
+  "tv": { "left": [[12, 40, 90]], "top": [[12, 40, 90]], "right": [[12, 40, 90]] }
+}
+```
+
+- `lights`: the name of each Hue light in the Hue app and its RGB from 0 to 1, with the brightness applied. Empty while the stream is stopped.
+- `tv`: the RGB values from 0 to 255 that the TV measures along each side, or `null` while the TV does not answer. They are also sent without the stream, but change only about once per second then.
+
+With more than one TV, add `entry_id`.
+
 ### Optional: automatic start and stop, a preset per input
 
 Both are off until you turn them on; without them you start and stop the sync yourself.

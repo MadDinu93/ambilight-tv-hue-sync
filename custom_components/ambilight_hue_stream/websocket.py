@@ -2,15 +2,20 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
 from homeassistant.config_entries import SIGNAL_CONFIG_ENTRY_CHANGED, ConfigEntryState
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
+from homeassistant.helpers.event import async_track_time_interval
 
 from .const import AUTO_HDMI, AUTO_OFF, AUTO_TV_ON, DOMAIN, SOURCE_KEYS
 from .manager import MAX_IMPORT
+
+COLORS_INTERVAL = timedelta(milliseconds=200)
 
 
 def _manager(hass: HomeAssistant, entry_id: str | None):
@@ -37,7 +42,7 @@ def _lights(hass: HomeAssistant) -> list[dict]:
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_connection_test, ws_import, ws_detect_rate, ws_set_auto):
+    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_colors, ws_connection_test, ws_import, ws_detect_rate, ws_set_auto):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -100,6 +105,34 @@ def ws_subscribe(hass, connection, msg):
     connection.subscriptions[msg["id"]] = unsubscribe
     connection.send_result(msg["id"])
     forward()
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/colors", vol.Optional("entry_id"): str})
+@callback
+def ws_colors(hass, connection, msg):
+    """What every Hue light and the edges of the TV show now, for dashboards: Home Assistant itself does not see the streamed colors."""
+    mgr = _manager(hass, msg.get("entry_id"))
+    if not mgr:
+        return connection.send_error(msg["id"], "not_found", "Ambilight TV + Hue Sync is not configured")
+
+    entry_id = mgr.entry.entry_id
+    sent = None
+
+    @callback
+    def send(_now=None) -> None:
+        nonlocal sent
+        current = _manager(hass, entry_id)  # a reload of the entry replaces the manager
+        streamer = current.streamer if current else None
+        colors = streamer.hue_out if streamer and streamer.running else {}
+        names = {c["id"]: c["name"] for c in current.hue_channels} if colors else {}
+        lights = [{"name": names[i], "rgb": [round(v, 3) for v in rgb]} for i, rgb in colors.items() if names.get(i)]
+        if (data := {"running": bool(lights), "lights": lights, "tv": current.tv_edges() if current else None}) != sent:
+            sent = data
+            connection.send_message(websocket_api.event_message(msg["id"], data))
+
+    connection.subscriptions[msg["id"]] = async_track_time_interval(hass, send, COLORS_INTERVAL)
+    connection.send_result(msg["id"])
+    send()
 
 
 @websocket_api.websocket_command(

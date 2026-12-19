@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.10.5
+
+Restart Home Assistant after updating.
+
+### New
+
+- **Live colors for dashboards**: custom cards can now follow the colors the Hue lights and the edges of the TV show during the sync, which Home Assistant itself does not see. They are sent by the read-only WebSocket command `ambilight_hue_stream/colors`, described in the README under *Live colors for custom cards*. Nothing changes if you do not use it.
+
 ## 0.10.4
 
 Restart Home Assistant after updating.

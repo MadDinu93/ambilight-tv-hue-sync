@@ -60,6 +60,7 @@ _ADDED_IN = {"tv_style": 2, "native": 3}
 from . import hue_http, nettest, ratetest
 from .hue_http import HueAuthError
 from .streamer import RESTORE_FADE_S, Streamer
+from .zones import SIDES
 
 _LOGGER = logging.getLogger(__name__)
 _LIGHT_KEY = re.compile(r"[0-9a-f-]{36}:\d+")  # entertainment service id and segment of a Hue light
@@ -324,6 +325,7 @@ class Manager:
         self._extra_calls: set[asyncio.Task] = set()
         self._was_running = False
         self.tv_color: tuple[int, int, int] | None = None
+        self._tv_layer: dict | None = None  # the TV ring read last while not streaming
         self.tv_online = False  # the TV answers (and is not in standby)
         self._tv_misses = 0
         self._auto_prev: bool | None = None  # what the auto start / stop saw last, to act only on changes
@@ -762,6 +764,16 @@ class Manager:
         self.entry.async_create_background_task(self.hass, self._tv_style_loop(), f"{DOMAIN}_tv_style")
         self.entry.async_create_background_task(self.hass, self._channel_refresh_loop(), f"{DOMAIN}_channels")
 
+    def tv_edges(self) -> dict[str, list[list[int]]] | None:
+        """RGB (0..255) along every side of the TV, in ring order, or None while the TV does not answer."""
+        layer = self.streamer.fresh_layer() or self._tv_layer
+        if not self.tv_color or not layer:
+            return None
+        try:
+            return {side: [[px[str(i)][k] for k in "rgb"] for i in range(len(px))] for side in SIDES if (px := layer.get(side))}
+        except (AttributeError, KeyError, TypeError):  # an odd answer from the TV
+            return None
+
     @staticmethod
     def _average_color(layer: dict) -> tuple[int, int, int] | None:
         try:
@@ -798,7 +810,10 @@ class Manager:
                 if resp.status_code == 401:
                     self.hass.loop.call_soon_threadsafe(self.auth_failed, "tv")
                     return None
-                return self._average_color(resp.json()["layer1"])
+                layer = resp.json()["layer1"]
+                color = self._average_color(layer)
+                self._tv_layer = layer if color else None
+                return color
             except requests.RequestException:
                 return None
             except Exception as exc:  # noqa: BLE001 - an odd answer from the TV must not end this loop
