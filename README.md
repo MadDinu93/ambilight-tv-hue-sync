@@ -12,8 +12,8 @@ That removes the ~1 s lag of REST-based setups, which are limited by the bridge 
 ## Features
 
 - Streams to a Hue Entertainment area at 50 Hz over DTLS (own pure-Python DTLS 1.2 PSK client, no extra libraries).
-- **Automatic discovery** in the setup screen: compatible Philips TVs and Hue bridges on your network are listed with their names and a
-  select button; entering an IP address manually still works.
+- **Automatic discovery** in the setup screen: compatible Philips TVs and Hue bridges on your network are listed with their names, ready to
+  pick; entering an IP address manually still works.
 - Sidebar panel with **presets** (Movie, Movie Intensive, Game, Game Intensive, Relax, Native, TV Ambilight Style) and a live editor.
 - **Lights follow** (per preset): smooth blend around the light, nearest edge zone on its side, average of several zones on its side, average of the whole side, or the TV's own 10 Ambilight zones.
 - Tone controls: gain, curve, min/max brightness, saturation, "Ambilight on dark content" (Off / Low / Medium / High).
@@ -24,25 +24,36 @@ That removes the ~1 s lag of REST-based setups, which are limited by the bridge 
 - **Optional automatic start and stop** (off by default): start when the TV turns on, or only while it shows an HDMI input, and stop on standby. You can also choose a **preset for each TV input** (HDMI 1 to 4, apps, other). Both are in the panel under *Automatic start*, and in *Configure* on the integration (the input is read over ADB).
 - **Presets can be shared**: export one preset or all of them as a JSON file in the panel, and import a file from someone else (imports never overwrite, and lights that do not exist in your Home Assistant are left out).
 - Entities: a `switch` to start/stop the stream, a `select` for the active preset, a `number` for the maximum brightness, sensors for the average screen colour and the active TV input, a button to refresh the light positions, and diagnostic entities (sync status, TV read latency and rate, TV reachable).
-- Survives trouble: if the Hue bridge ends the entertainment session or restarts, the stream reconnects by itself for up to two minutes. If the TV or the bridge stops accepting the integration (pairing revoked, key deleted), Home Assistant shows a **repair** that re-pairs without removing the integration, and *Reconfigure* changes the TV or bridge IP address.
+- Survives trouble: if the Hue bridge ends the entertainment session or restarts, the stream reconnects by itself for up to two minutes. If the TV or the bridge stops accepting the integration (pairing revoked, key deleted), Home Assistant shows a **repair** that re-pairs without removing the integration, and *Reconfigure* changes the TV or bridge IP address, the entertainment area or the use of the ADB sensor, without losing your presets.
 - The Hue bridge's certificate is **pinned** when the integration is set up, so a device pretending to be the bridge is refused.
-- Interface texts in English, Romanian, German, Dutch, French and Spanish (the sidebar panel is English only).
+- **More than one TV**: each TV drives its own entertainment area; you add TVs, choose their areas and switch between them in the same panel.
+- Everything, including the panel, in English, Romanian, German, Dutch, French and Spanish.
 - A built-in **connection test** (ping the TV, time the Ambilight request, probe the Hue bridge) that shows what delay to expect from your network.
 - Services for automations: `activate_preset`, `start`, `stop` and `set_preset_value` (see below).
 
 ## Screenshots
 
-Status and presets:
+The names in these pictures are examples.
 
-<img src="https://raw.githubusercontent.com/MadDinu93/ambilight-tv-hue-sync/main/docs/images/overview.png" width="560" alt="Status bar and preset cards">
+Status, presets, and which TV drives which Hue area:
 
-Choosing what the lights follow (here: the TV's own zones, one zone per Hue light), smoothing and dark-content handling:
+<img src="https://raw.githubusercontent.com/MadDinu93/ambilight-tv-hue-sync/main/docs/images/overview.png" width="560" alt="Status bar, preset cards, and the TV and Hue area section">
 
-<img src="https://raw.githubusercontent.com/MadDinu93/ambilight-tv-hue-sync/main/docs/images/settings.png" width="560" alt="Preset editor: lights follow, TV zone per light, smoothing">
+Preset settings, and what the lights follow (here: the TV's own zones, one zone per Hue light):
 
-Tuning sliders and the light positions on a 16:9 screen:
+<img src="https://raw.githubusercontent.com/MadDinu93/ambilight-tv-hue-sync/main/docs/images/settings.png" width="560" alt="Preset editor: brightness, saturation, lights follow, TV zone per light">
 
-<img src="https://raw.githubusercontent.com/MadDinu93/ambilight-tv-hue-sync/main/docs/images/tuning.png" width="560" alt="Tuning sliders and light positions">
+Smoothing and the advanced sliders:
+
+<img src="https://raw.githubusercontent.com/MadDinu93/ambilight-tv-hue-sync/main/docs/images/tuning.png" width="560" alt="Smoothing, gain, curve, minimum brightness and native delay">
+
+Light positions around the screen, and a non-Hue light:
+
+<img src="https://raw.githubusercontent.com/MadDinu93/ambilight-tv-hue-sync/main/docs/images/lights.png" width="560" alt="Light positions on a 16:9 screen and the settings of a non-Hue light">
+
+Automatic start, and a preset per TV input:
+
+<img src="https://raw.githubusercontent.com/MadDinu93/ambilight-tv-hue-sync/main/docs/images/automatic-start.png" width="560" alt="Automatic start and a preset for each input">
 
 ## Requirements
 
@@ -56,8 +67,8 @@ Tuning sliders and the light positions on a 16:9 screen:
   If the TV does not answer on port 1926 the first setup step fails with "Could not reach the TV or start pairing". Reports from TitanOS
   owners are welcome as [issues](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues).
 - TVs without Ambilight are **not supported** (they have no Ambilight measurement to read).
-- A **Hue Bridge (v2)** with an **Entertainment area** that contains the lights you want to stream to.
-- Home Assistant **2025.1** or newer (developed and tested on 2026.10; older versions are untested).
+- A **Hue Bridge v2** or **Hue Bridge Pro** with an **Entertainment area** that contains the lights you want to stream to. Developed on a v2; the Pro is confirmed by a user ([#1](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/1)). The round v1 bridge has no entertainment streaming over this API and is not supported.
+- Home Assistant **2025.1** or newer (the automated tests run on 2025.1 and on a current release).
 - Optional: ADB over network enabled on the TV, only used for the "TV source" sensor (HDMI input vs. apps).
 
 ## Installation
@@ -83,7 +94,7 @@ Copy `custom_components/ambilight_hue_stream` into your Home Assistant `config/c
 
    Discovery uses mDNS and a few unauthenticated requests on your local network (the TV's `/6/system` and the bridge's `/api/config`);
    nothing is sent to the internet. A TV that answers JointSpace but is not supported (for example only on HTTP port 1925) is listed with the reason.
-3. Press the **link button** on the Hue bridge. The setup notices it and continues by itself (it waits up to 2 minutes).
+3. Press the **link button** on the Hue bridge. The setup notices it and continues by itself (it waits up to 2 minutes). This step is skipped when the bridge is already linked for another TV.
 4. Pick the **Entertainment area** to stream to. Position the lights in that area with the Hue app
    (the panel shows their positions and uses them to decide what each light follows).
 5. Open **Ambilight TV + Hue Sync** in the sidebar, choose a preset and press **Start**.
@@ -162,7 +173,7 @@ data:
 ```
 
 Switch the preset by name or id, then turn `switch.ambilight_tv_hue_sync_stream` on or off
-(the exact entity id depends on the name Home Assistant registered), or call the services directly:
+(this is an example: the entity id usually contains the name of your entertainment area), or call the services directly:
 
 ```yaml
 action: ambilight_hue_stream.start        # or .stop
@@ -277,6 +288,7 @@ REST-based approaches queue up with several lights. The bridge-to-light radio ho
 - The *TV Ambilight Style* preset reads the TV's settings menu by node id, which can differ between firmware versions; if it cannot be read the integration falls back to *Standard*.
 - The *TV zones* layout assumes the 3 / 7 / 3 / 8 pixel ring of the tested TV; on a differently sized ring it falls back to the nearest zone on the light's side.
 - On this firmware the TV's own Ambilight output is not exposed, so the style presets emulate it instead of copying it.
+- With two TVs on one Hue bridge, expect only one of them to sync at a time: a bridge is reported to stream to a single entertainment area at once. Not tested here; separate bridges avoid it.
 - A slow or unstable connection to the TV adds delay to the lights (see *Network and delay*); a TV that is short on memory can also answer slowly. The stream stops if the TV does not answer for 15 seconds.
 
 ## Development
