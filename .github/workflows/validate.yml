@@ -30,6 +30,9 @@ jobs:
         with:
           node-version: "24"
       - run: pip install -r ${{ matrix.requirements }}
+      # The versions Home Assistant itself is released with; pip alone may pick newer ones that do not fit.
+      - if: matrix.home-assistant == 'current'
+        run: pip install -r ${{ matrix.requirements }} -c "$(python -c 'import homeassistant, os; print(os.path.join(os.path.dirname(homeassistant.__file__), "package_constraints.txt"))')"
       - run: pytest
       - run: node --test tests/panel.test.mjs
 
