@@ -1,4 +1,6 @@
 {
   "name": "Ambilight TV + Hue Sync",
-  "homeassistant": "2025.1.0"
+  "homeassistant": "2025.1.0",
+  "zip_release": true,
+  "filename": "ambilight_hue_stream.zip"
 }

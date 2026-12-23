@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.11.1
+
+Restart Home Assistant after updating, then reload the browser page.
+
+The integration itself works the same as 0.11.0.
+
+- **New description**: current pictures, more than one TV, Hue Bridge Pro, and how to use the live colors in dashboards.
+- **Installed from a zip file** that comes with each release, so that the number of downloads can be shown.
+
+### New in 0.11.0, if you update from an older version
+
+- The panel speaks Romanian, German, Dutch, French and Spanish, besides English.
+- *TV and Hue area* in the panel: see and change which TV drives which Hue entertainment area. Presets are kept.
+- More than one TV: add them with *Add TV* in the panel and choose there which one it controls.
+- *Reconfigure* can change the entertainment area and switch the TV source sensor (ADB) on or off.
+- Automatic start reacts quicker, and a short look at the TV's home screen no longer stops the sync or changes the preset.
+- The *TV color* sensor changes at most every 10 seconds, to keep the database small.
+- Fixes for the Hue Bridge Pro, and for lights added to or removed from the entertainment area while the sync runs.
+
+All details, also of earlier versions, are in the [changelog](https://github.com/MadDinu93/ambilight-tv-hue-sync/blob/main/CHANGELOG.md).
+
 ## 0.11.0
 
 Restart Home Assistant after updating.

@@ -1,0 +1,41 @@
+name: Release
+
+# Pushing a tag such as v1.2.3 publishes the release, with the zip that HACS installs.
+# Run by hand, it only builds the zip, to look at it before a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Zip and release
+    runs-on: ubuntu-latest
+    env:
+      ZIP: ambilight_hue_stream.zip
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build the zip
+        run: |
+          git archive --format=zip -o "$ZIP" HEAD:custom_components/ambilight_hue_stream
+          python3 tools/release_notes.py > notes.md
+          unzip -l "$ZIP"
+          cat notes.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: |
+            ${{ env.ZIP }}
+            notes.md
+      - name: Publish
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          test "$TAG" = "v$(python3 -c 'import json; print(json.load(open("custom_components/ambilight_hue_stream/manifest.json"))["version"])')"
+          # The release becomes visible only after the zip is uploaded.
+          gh release create "$TAG" "$ZIP" --verify-tag --latest --title "$TAG" --notes-file notes.md
