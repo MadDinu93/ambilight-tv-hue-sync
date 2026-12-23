@@ -17,6 +17,8 @@ from typing import Any
 import requests
 from urllib3.exceptions import InsecureRequestWarning
 
+from . import hue_http
+
 _LOGGER = logging.getLogger(__name__)
 
 # Philips Android / Google TVs show up as Google Cast and Android TV Remote devices; the philipstv_* names are what
@@ -110,12 +112,26 @@ def probe_tv(host: str) -> dict | None:
     return None
 
 
-def probe_bridge(host: str) -> dict | None:
-    """Ask a host for its (unauthenticated) Hue bridge config. None when it is not a Hue bridge."""
+def _bridge_config(host: str) -> Any:
+    """The answer to `/api/config`, or None. Nothing secret is sent, so any certificate will do here."""
     try:
-        data = requests.get(f"http://{host}/api/config", timeout=PROBE_TIMEOUT).json()
+        # HTTPS first: the Bridge Pro redirects HTTP to it, and its certificate is not signed by a public CA.
+        fingerprint = hue_http.fetch_fingerprint(host, timeout=PROBE_TIMEOUT)
+        with hue_http.session(fingerprint=fingerprint) as http:
+            response = http.get(f"https://{host}/api/config", timeout=PROBE_TIMEOUT, allow_redirects=False)
+            response.raise_for_status()
+            return response.json()
+    except (OSError, requests.RequestException, ValueError) as exc:
+        _LOGGER.debug("no Hue bridge config over HTTPS from %s: %s", host, exc)
+    try:  # a v1 bridge has HTTP only; it is not supported, but the setup can say why
+        return requests.get(f"http://{host}/api/config", timeout=PROBE_TIMEOUT, allow_redirects=False).json()
     except (requests.RequestException, ValueError):
         return None
+
+
+def probe_bridge(host: str) -> dict | None:
+    """Ask a host for its (unauthenticated) Hue bridge config. None when it is not a Hue bridge."""
+    data = _bridge_config(host)
     if not isinstance(data, dict) or not data.get("bridgeid"):
         return None
     model = str(data.get("modelid") or "")

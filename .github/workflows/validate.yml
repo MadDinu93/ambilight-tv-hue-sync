@@ -9,17 +9,27 @@ on:
 
 jobs:
   tests:
-    name: Tests
+    name: Tests (Home Assistant ${{ matrix.home-assistant }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - home-assistant: "2025.1"
+            python: "3.12"
+            requirements: requirements_test.txt
+          - home-assistant: current
+            python: "3.14"
+            requirements: requirements_test_current.txt
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.12"
+          python-version: ${{ matrix.python }}
       - uses: actions/setup-node@v5
         with:
           node-version: "24"
-      - run: pip install -r requirements_test.txt
+      - run: pip install -r ${{ matrix.requirements }}
       - run: pytest
       - run: node --test tests/panel.test.mjs
 

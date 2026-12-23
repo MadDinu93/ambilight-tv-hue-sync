@@ -20,7 +20,7 @@ class AmbiHueEntity(Entity):
         self._attr_translation_key = key
         self._attr_device_info = DeviceInfo(
             identifiers={(DOMAIN, entry.entry_id)},
-            name="Ambilight TV + Hue Sync",
+            name=entry.title,  # with the entertainment area in it, so that the devices of two TVs can be told apart
             manufacturer="Home Assistant",
             model="Ambilight to Hue Entertainment",
         )

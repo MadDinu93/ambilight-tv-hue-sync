@@ -1,5 +1,32 @@
 # Changelog
 
+## 0.11.0
+
+Restart Home Assistant after updating.
+
+### New
+
+- **The panel speaks your language**: Romanian, German, Dutch, French and Spanish, besides English. It follows the language of your Home Assistant profile.
+- **TV and Hue area in the panel**: see which TV drives which Hue entertainment area and change it there, or swap the areas of two TVs. Presets are kept.
+- **Adding another TV is simpler**: *Add TV* in the panel opens the setup, a Hue bridge that is already linked needs no button press, and areas that another TV uses are marked.
+- **More than one TV**: the panel lets you choose which TV it controls, and the actions have an optional *TV* field. Without it they are for all TVs, as before; a preset that only one TV has no longer makes the action fail.
+- **Reconfigure** can now also choose another entertainment area, without losing your presets, and switch the TV source sensor (ADB) on or off.
+
+### Changed
+
+- The **device** is named after its entertainment area, so that the devices of two TVs can be told apart. Entity ids that already exist, and a device name you chose yourself, stay as they are.
+- **Automatic start is quicker**: while it is on, a TV that was off is looked for every few seconds instead of up to every 15.
+- **A short look at the TV's home screen or menu no longer stops the sync or changes the preset.** With *Only on HDMI inputs* or a preset per input, the TV now has to stay on an app or another input for 15 seconds after leaving HDMI. Going to an HDMI input counts after 2 seconds.
+- The **TV color** sensor changes at most every 10 seconds, because every change was stored in the database. Dashboards that need live colors can use the WebSocket command from 0.10.5.
+
+### Fixed
+
+- **Lights added to or removed from the entertainment area while the sync runs** no longer swap colors until it is restarted.
+- An entertainment area that was deleted in the Hue app is now reported as such, instead of "list index out of range". Linking the bridge again also asks for another area if the old one is gone.
+- Names of the Hue lights that could not be read once are read again, so they no longer stay missing in the panel and in live color cards.
+- Deleting the integration also deletes its saved presets.
+- **Hue Bridge Pro**: *Reconfigure* no longer says "No compatible Hue bridge answers at this address", and the setup lists the bridge. It only answers over HTTPS, which the check did not expect. Thanks to @TjoekHK for the report and the tested fix (#1).
+
 ## 0.10.5
 
 Restart Home Assistant after updating.

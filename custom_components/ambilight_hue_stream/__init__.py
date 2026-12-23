@@ -14,15 +14,17 @@ from homeassistant.const import EVENT_HOMEASSISTANT_STOP, Platform
 from homeassistant.core import HomeAssistant, ServiceCall
 from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import entity_registry as er
 from homeassistant.loader import async_get_integration
 
 from . import hue_http, websocket
 from .adb_source import AdbSource
 from .const import CONF_ADB, CONF_ENT_ID, CONF_HUE_CERT, CONF_HUE_HOST, CONF_TV_HOST, DOMAIN, PANEL_URL, STATIC_URL, TUNABLES
-from .manager import Manager
+from .manager import Manager, preset_store
 
 PLATFORMS = [Platform.BINARY_SENSOR, Platform.BUTTON, Platform.NUMBER, Platform.SWITCH, Platform.SELECT, Platform.SENSOR]
 _LOGGER = logging.getLogger(__name__)
+ATTR_CONFIG_ENTRY_ID = "config_entry_id"
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
@@ -48,44 +50,53 @@ async def async_setup(hass: HomeAssistant, config: dict) -> bool:
     websocket.async_register(hass)
     await async_serve_frontend(hass)
 
+    def managers(call: ServiceCall) -> list[Manager]:
+        """The TV the action is for, or all of them when none was chosen."""
+        entries = hass.config_entries.async_loaded_entries(DOMAIN)
+        if wanted := call.data.get(ATTR_CONFIG_ENTRY_ID):
+            entries = [e for e in entries if e.entry_id == wanted]
+            if not entries:
+                raise ServiceValidationError(f"Ambilight TV + Hue Sync has no loaded entry with the id {wanted}")
+        return [e.runtime_data for e in entries]
+
+    def with_preset(call: ServiceCall, wanted: str) -> list[tuple[Manager, str]]:
+        """The managers that have this preset (by id or name), and its id there: every TV has its own presets."""
+        found = [(m, wanted if wanted in m.presets else m.find_by_name(wanted)) for m in managers(call)]
+        found = [(m, pid) for m, pid in found if pid is not None]
+        if not found:
+            raise ServiceValidationError(f"Unknown preset: {wanted}")
+        return found
+
     async def activate_preset(call: ServiceCall) -> None:
-        wanted = call.data["preset"]
-        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
-            mgr: Manager = entry.runtime_data
-            pid = wanted if wanted in mgr.presets else mgr.find_by_name(wanted)
-            if pid is None:
-                raise ServiceValidationError(f"Unknown preset: {wanted}")
+        for mgr, pid in with_preset(call, call.data["preset"]):
             mgr.activate(pid)
 
-    hass.services.async_register(DOMAIN, "activate_preset", activate_preset, vol.Schema({vol.Required("preset"): cv.string}))
-
     async def start(call: ServiceCall) -> None:
-        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
-            await entry.runtime_data.async_start()
+        for mgr in managers(call):
+            await mgr.async_start()
 
     async def stop(call: ServiceCall) -> None:
-        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
-            await entry.runtime_data.async_stop()
+        for mgr in managers(call):
+            await mgr.async_stop()
 
     async def set_preset_value(call: ServiceCall) -> None:
-        key, value, wanted = call.data["key"], call.data["value"], call.data.get("preset")
-        for entry in hass.config_entries.async_loaded_entries(DOMAIN):
-            mgr: Manager = entry.runtime_data
-            pid = None
-            if wanted:
-                pid = wanted if wanted in mgr.presets else mgr.find_by_name(wanted)
-                if pid is None:
-                    raise ServiceValidationError(f"Unknown preset: {wanted}")
-            mgr.set_tunable(pid, key, value)
+        wanted = call.data.get("preset")
+        for mgr, pid in with_preset(call, wanted) if wanted else [(m, None) for m in managers(call)]:
+            mgr.set_tunable(pid, call.data["key"], call.data["value"])
 
-    hass.services.async_register(DOMAIN, "start", start, vol.Schema({}))
-    hass.services.async_register(DOMAIN, "stop", stop, vol.Schema({}))
+    target = {vol.Optional(ATTR_CONFIG_ENTRY_ID): cv.string}
+    hass.services.async_register(
+        DOMAIN, "activate_preset", activate_preset, vol.Schema({**target, vol.Required("preset"): cv.string})
+    )
+    hass.services.async_register(DOMAIN, "start", start, vol.Schema(target))
+    hass.services.async_register(DOMAIN, "stop", stop, vol.Schema(target))
     hass.services.async_register(
         DOMAIN,
         "set_preset_value",
         set_preset_value,
         vol.Schema(
             {
+                **target,
                 vol.Optional("preset"): cv.string,
                 vol.Required("key"): vol.In(sorted(TUNABLES)),
                 vol.Required("value"): vol.Coerce(float),
@@ -119,6 +130,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if entry.data.get(CONF_ADB, True):
         mgr.adb = AdbSource(hass, entry.data[CONF_TV_HOST], hass.config.path(".storage", f"{DOMAIN}_adbkey"), lambda source: mgr.on_tv_source(source), lambda: mgr.tv_online)
         mgr.adb.start()
+    elif stale := er.async_get(hass).async_get_entity_id(Platform.SENSOR, DOMAIN, f"{entry.entry_id}_tv_source"):
+        er.async_get(hass).async_remove(stale)  # the sensor was switched off with Reconfigure
     entry.runtime_data = mgr
     entry.async_on_unload(entry.add_update_listener(_options_updated))
 
@@ -158,3 +171,8 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         frontend.async_remove_panel(hass, PANEL_URL)
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """The integration was deleted: its presets go too."""
+    await preset_store(hass, entry.entry_id).async_remove()

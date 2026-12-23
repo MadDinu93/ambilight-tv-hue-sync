@@ -20,12 +20,21 @@ from .zones import ZoneSampler
 
 _LOGGER = logging.getLogger(__name__)
 
+
+class AreaMissingError(Exception):
+    """The entertainment area chosen at setup is no longer on the bridge."""
+
+    def __init__(self) -> None:
+        super().__init__("the entertainment area no longer exists on the Hue bridge, choose another one with Reconfigure")
+
+
 # A new session must not snapshot the lights while the previous one is still restoring them.
 _RESTORE_LOCK = threading.Lock()
 RESTORE_FADE_S = 0.8
 RECONNECT_GIVEUP_S = 120  # how long to keep trying to get the Hue session back (a bridge restart takes about a minute)
 OPEN_ATTEMPTS = 3  # a lost packet or a busy bridge should not end a start
 OPEN_RETRY_S = 2
+WATCH_S = 5  # how often the bridge is asked whether it still streams, and whether the area was changed
 FADE_IN_S = 0.8  # crossfade from the lights' own color to the streamed one when a session starts
 
 
@@ -252,9 +261,10 @@ class Streamer:
         self.settings = settings  # live preset values, read every frame
         self.extra_positions: list[tuple[float, float]] = []  # non-Hue lights, set by the manager
         self.extra_out: list[list[float]] = []  # smoothed RGB (0..1, brightness applied) for those lights
+        self.on_channels: Callable[[list[dict]], None] | None = None  # called (from a thread) when the area was changed
         self.hue_out: dict[int, list[float]] = {}  # channel id -> RGB (0..1, brightness applied) the Hue lights show now
         self._orig: dict[int, list[float]] = {}  # channel id -> RGB the light had before streaming
-        self._pos: dict[int, tuple[float, float]] = {}  # channel id -> (x, z), refreshed from the bridge
+        self._chans: list[dict] = []  # the area's channels as last read from the bridge; replaced, never changed in place
         self._light_names: dict[str, str] = {}  # entertainment service id -> name
         self.on_auth_error: Callable[[str], None] | None = None  # called (from a thread) with "tv" or "hue"
         self.reconnecting = False  # the Hue session ended and is being set up again
@@ -281,34 +291,48 @@ class Streamer:
         if self.on_auth_error:
             self.on_auth_error(which)
 
+    def _read_area(self, http) -> dict:
+        response = hue_http.check_auth(http.get(self._cfg_url, timeout=5))
+        if response.status_code == 404:
+            raise AreaMissingError
+        if response.status_code != 200:
+            raise RuntimeError(f"the Hue bridge could not show the entertainment area ({response.status_code})")
+        if not (data := response.json()["data"]):
+            raise AreaMissingError
+        return data[0]
+
+    @staticmethod
+    def _parse_channels(area: dict) -> list[dict]:
+        out = []
+        for c in area["channels"]:
+            channel = {"id": c["channel_id"], "x": c["position"]["x"], "z": c["position"]["z"]}
+            if members := c.get("members"):
+                # The bridge numbers the channels again when a light is added or removed; this key stays the same.
+                channel["key"] = f"{members[0]['service']['rid']}:{members[0].get('index', 0)}"
+            out.append(channel)
+        return out
+
     def channels(self) -> list[dict]:
         with self._http() as http:
-            data = hue_http.check_auth(http.get(self._cfg_url, timeout=5)).json()["data"][0]
-            out = []
-            for c in data["channels"]:
-                channel = {"id": c["channel_id"], "x": c["position"]["x"], "z": c["position"]["z"]}
-                if members := c.get("members"):
-                    # The bridge numbers the channels again when a light is added or removed; this key stays the same.
-                    channel["key"] = f"{members[0]['service']['rid']}:{members[0].get('index', 0)}"
-                out.append(channel)
+            out = self._parse_channels(self._read_area(http))
             rids = {c["key"].split(":")[0] for c in out if "key" in c}
-            if not rids <= self._light_names.keys():
-                self._light_names = dict.fromkeys(rids, "") | self._read_light_names(http)
+            if not rids <= self._light_names.keys() and (names := self._read_light_names(http)):
+                self._light_names = dict.fromkeys(rids, "") | names  # after a failed read: asked again the next time
         return [{**c, "name": self._light_names.get(c.get("key", "").split(":")[0], "")} for c in out]
 
     def _read_light_names(self, http) -> dict[str, str]:
-        """Entertainment service id -> the name the light has in the Hue app."""
+        """Entertainment service id -> the name the light has in the Hue app. Empty when they could not be read."""
         try:
-            devices = http.get(f"https://{self.cfg['hue_host']}/clip/v2/resource/device", timeout=5).json()["data"]
+            response = http.get(f"https://{self.cfg['hue_host']}/clip/v2/resource/device", timeout=5)
+            devices = response.json()["data"] if response.status_code == 200 else []
             return {s["rid"]: d["metadata"]["name"] for d in devices for s in d["services"] if s["rtype"] == "entertainment"}
         except (requests.RequestException, ValueError, KeyError, TypeError) as exc:
             _LOGGER.debug("could not read the light names: %s", exc)  # the numbers alone still work
             return {}
 
     def refresh_positions(self) -> list[dict]:
-        """Re-read channel positions from the bridge; a running stream picks them up on its next TV frame."""
-        chans = self.channels()
-        self._pos = {c["id"]: (c["x"], c["z"]) for c in chans}
+        """Re-read the channels from the bridge; a running stream picks them up on its next TV frame."""
+        self._chans = chans = self.channels()
         return chans
 
     def fresh_layer(self, max_age_s: float = 2.0) -> dict | None:
@@ -343,7 +367,7 @@ class Streamer:
         snap: dict[str, dict] = {}
         http = self._http()  # one connection: a TLS handshake per request is slow on the bridge
         try:
-            area = hue_http.check_auth(http.get(self._cfg_url, timeout=5)).json()["data"][0]
+            area = self._read_area(http)
             wanted = {ref["rid"] for ref in area.get("light_services", [])}
             lights = http.get(f"https://{self.cfg['hue_host']}/clip/v2/resource/light", timeout=5).json()["data"]
             ent_owner = {e["id"]: e["owner"]["rid"] for e in http.get(
@@ -377,7 +401,10 @@ class Streamer:
                     elif "color" in data:
                         state["color"] = {"xy": data["color"]["xy"]}
                 snap[data["id"]] = state
-        except (requests.RequestException, KeyError, IndexError, ValueError) as exc:
+        except AreaMissingError:  # the stream reports it
+            self._orig = {}
+            return {}
+        except (requests.RequestException, RuntimeError, KeyError, IndexError, ValueError) as exc:
             _LOGGER.warning("Could not snapshot the Hue lights, they will not be restored: %s", exc)
             self._orig = {}
             return {}
@@ -443,7 +470,8 @@ class Streamer:
     def _stream(self, stop: threading.Event) -> None:
         cfg = self.cfg
         chans = self.refresh_positions()
-        latest: dict = {"hue": None, "extra": [], "t": time.monotonic()}
+        # What the last TV frame asks for: the channels together with one color for each of them.
+        latest: dict = {"hue": ([], []), "extra": [], "t": time.monotonic()}
         reads: list[float] = []
         tv_base = f"https://{cfg['tv_host']}:1926/6/ambilight"
 
@@ -480,11 +508,12 @@ class Streamer:
             sat = active_params(s_)["saturation"]
             mode, spread, count = s_.get("zone_mode", "smooth"), s_["spread"], int(s_.get("zone_count", 3))
             nz = s_.get("native_zones") or {}
-            hue_pos = [self._pos.get(c["id"], (c["x"], c["z"])) for c in chans]
-            hue_zones = [nz.get(c.get("key"), nz.get(str(c["id"]))) for c in chans]
+            now_chans = self._chans  # lights may be added to or removed from the area while it streams
+            hue_pos = [(c["x"], c["z"]) for c in now_chans]
+            hue_zones = [nz.get(c.get("key"), nz.get(str(c["id"]))) for c in now_chans]
             extra_pos = list(self.extra_positions)
             extra_zones = [None] * len(extra_pos)
-            latest["hue"] = sampler.sample(layer, hue_pos, mode, spread, count, hue_zones, sat)
+            latest["hue"] = (now_chans, sampler.sample(layer, hue_pos, mode, spread, count, hue_zones, sat))
             latest["extra"] = sampler_extra.sample(layer, extra_pos, mode, spread, count, extra_zones, sat)
             latest["t"] = time.monotonic()
 
@@ -496,6 +525,8 @@ class Streamer:
                 r = hue_http.check_auth(http.put(self._cfg_url, json={"action": "start"}, timeout=5))
             if r.status_code != 200:
                 self._area_open = False
+                if r.status_code == 404:
+                    raise AreaMissingError
                 raise RuntimeError(f"bridge refused to start the entertainment area: {r.status_code} {r.text}")
             new = DTLSClient(cfg["hue_host"], 2100, cfg["hue_appid"], bytes.fromhex(cfg["hue_clientkey"]))
             try:
@@ -536,6 +567,8 @@ class Streamer:
                         if stop.is_set():
                             return None
                         if time.monotonic() > deadline:
+                            if isinstance(exc, AreaMissingError):
+                                raise
                             raise RuntimeError(f"could not get the Hue session back: {exc}") from exc
                         stop.wait(3)
             finally:
@@ -545,9 +578,10 @@ class Streamer:
         def watch_bridge() -> None:
             bad = down = 0
             with self._http() as http:
-                while not stop.wait(5):
+                while not stop.wait(WATCH_S):
                     try:
-                        status = http.get(self._cfg_url, timeout=2).json()["data"][0].get("status")
+                        area = http.get(self._cfg_url, timeout=2).json()["data"][0]
+                        status, seen = area.get("status"), self._parse_channels(area)
                     except (requests.RequestException, ValueError, KeyError, IndexError):
                         down += 1
                         if down >= 4:  # unreachable for 20 s: the session has timed out on the bridge's side
@@ -557,6 +591,15 @@ class Streamer:
                     bad = bad + 1 if status != "active" else 0
                     if bad >= 2:
                         lost.set()
+                    if seen != [{k: v for k, v in c.items() if k != "name"} for c in self._chans]:
+                        # A light was added, removed or moved: the numbers may belong to other lights now.
+                        try:
+                            changed = self.refresh_positions()
+                        except Exception as exc:  # noqa: BLE001 - tried again in a moment
+                            _LOGGER.debug("could not read the changed entertainment area: %s", exc)
+                        else:
+                            if self.on_channels:
+                                self.on_channels(changed)
 
         threading.Thread(target=watch_bridge, name="ambilight_hue_stream_watch", daemon=True).start()
         _LOGGER.info("Ambilight TV + Hue Sync started (%d channels)", len(chans))
@@ -575,19 +618,20 @@ class Streamer:
                 if now - latest["t"] > TV_GIVEUP_S:
                     raise RuntimeError("TV stopped answering")
                 s = self.settings
-                if latest["hue"]:
-                    cur = hue_lane.step(latest["hue"], now, dt, s)
+                frame_chans, colors = latest["hue"]
+                if colors:
+                    cur = hue_lane.step(colors, now, dt, s)
                     k = min(1.0, (now - t_start) / FADE_IN_S)
                     if k < 1.0:
                         k = k * k * (3 - 2 * k)
                         cur = [
                             [o + k * (v - o) for o, v in zip(self._orig[c["id"]], cur[j])] if c["id"] in self._orig else cur[j]
-                            for j, c in enumerate(chans)
+                            for j, c in enumerate(frame_chans)
                         ]
-                    self.hue_out = {c["id"]: cur[j] for j, c in enumerate(chans)}
+                    self.hue_out = {c["id"]: cur[j] for j, c in enumerate(frame_chans)}
                     body = b"".join(
                         struct.pack(">BHHH", c["id"], *[min(65535, int(v * 65535)) for v in cur[j]])
-                        for j, c in enumerate(chans)
+                        for j, c in enumerate(frame_chans)
                     )
                     try:
                         client.send(b"HueStream" + bytes([2, 0, seq & 255, 0, 0, 0, 0]) + ent_id + body)

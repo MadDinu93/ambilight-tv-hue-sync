@@ -237,3 +237,58 @@ def test_light_names_are_read_once_and_are_optional(make):
     bridge.get, s._light_names = get, {}
     assert s.channels()[0]["name"] == "Fado" and s.channels()[0]["name"] == "Fado"
     assert sum(url.endswith("/device") for url in asked) == 1
+
+
+def channel(number, rid):
+    return {"channel_id": number, "position": {"x": 0, "y": 0, "z": 0}, "members": [{"service": {"rid": rid}}]}
+
+
+def test_colors_stay_with_their_light_when_the_area_changes(make, monkeypatch):
+    """Adding a light makes the bridge number the channels again, also while it streams."""
+    monkeypatch.setattr(streamer, "WATCH_S", 0.02)
+    bridge, client, told = Bridge(), Mock(), []
+    area = {**AREA, "channels": [channel(0, "red"), channel(1, "blue")]}
+    bridge.get = lambda url, **_: answer(data={"data": [area] if "entertainment_configuration" in url else []})
+    s = make(bridge, Mock(return_value=client))
+    s.on_channels = told.append
+    # one color per light: the zone chosen for it is painted in that color
+    s.settings["native_zones"] = {"red:0": 2, "blue:0": 6, "new:0": 6}
+    s.settings.update(zone_mode="native", smoothing_color=1, smoothing_brightness=1)
+    layer = {side: {i: {"r": 200 * (side == "left"), "g": 0, "b": 200 * (side != "left")} for i in px} for side, px in ring().items()}
+    monkeypatch.setattr(requests.Session, "get", lambda *a, **k: answer(data={"layer1": layer}))
+    s.start()
+    wait_for(lambda: s.hue_out.get(0, [0, 0, 0])[0] > 0.3 and s.hue_out[1][2] > 0.3)
+    area = {**area, "channels": [channel(0, "new"), channel(1, "blue"), channel(2, "red")]}
+    wait_for(lambda: len(s.hue_out) == 3 and s.hue_out[2][0] > 0.3)
+    assert s.hue_out[0][0] < 0.1 and s.hue_out[0][2] > 0.3
+    assert len(client.send.call_args[0][0]) == 9 + 7 + len(DATA["entertainment_id"]) + 3 * 7
+    assert [c["key"] for c in told[-1]] == ["new:0", "blue:0", "red:0"] and len(told) == 1
+
+
+@pytest.mark.parametrize("gone", [answer(404, {"data": [], "errors": [{"description": "Not Found"}]}), answer(200, {"data": []})])
+def test_a_missing_area_says_what_to_do(make, gone):
+    bridge = Bridge()
+    bridge.get = lambda url, **_: gone
+    s = make(bridge)
+    s.start()
+    wait_for(lambda: not s.running)
+    assert "Reconfigure" in s.error and bridge.actions == []
+
+
+@pytest.mark.parametrize("failure", [answer(503, {"data": []}), requests.ConnectionError("down")])
+def test_light_names_are_asked_again_after_a_failure(make, failure):
+    bridge = Bridge()
+    device = {"metadata": {"name": "Fado"}, "services": [{"rid": "ent", "rtype": "entertainment"}]}
+    answers = [failure, answer(data={"data": [device]})]
+
+    def get(url, **_):
+        if "entertainment_configuration" in url:
+            return answer(data={"data": [AREA]})
+        result = answers.pop(0)
+        if isinstance(result, Exception):
+            raise result
+        return result
+
+    bridge.get = get
+    s = make(bridge)
+    assert [s.channels()[0]["name"] for _ in range(3)] == ["", "Fado", "Fado"]

@@ -1,0 +1,4 @@
+# Brings the current Home Assistant (Python 3.14). Not pinned: the weekly run shows when a new release breaks something.
+pytest-homeassistant-custom-component
+adb-shell[async]>=0.4.4
+zeroconf

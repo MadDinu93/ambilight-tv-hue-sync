@@ -29,6 +29,7 @@
       },
       "area": {
         "title": "Entertainment-Bereich",
+        "description": "Wähle den Entertainment-Bereich mit den Hue-Lampen für diesen Fernseher. Ein Bereich mit einem Fernseher hinter dem Namen wird bereits von diesem verwendet.",
         "data": {
           "entertainment_id": "Entertainment-Bereich"
         }
@@ -57,16 +58,31 @@
         "description": "Die Hue Bridge zeigt jetzt ein anderes Zertifikat als das bei der Einrichtung gespeicherte. Das ist nach einem Firmware-Update oder Zurücksetzen der Bridge normal, kann aber auch bedeuten, dass sich etwas in deinem Netzwerk als Bridge ausgibt. Vertraue dem neuen Zertifikat nur, wenn du die Änderung erwartet hast.\n\nFingerabdruck des neuen Zertifikats (SHA-256, Anfang): {fingerprint}"
       },
       "reconfigure": {
-        "title": "Adressen ändern",
-        "description": "Gib die neuen IP-Adressen von Fernseher und Hue Bridge ein. Beide werden vor dem Speichern geprüft.",
+        "title": "Einstellungen ändern",
+        "description": "Die IP-Adressen von Fernseher und Hue Bridge und ob der Sensor für die TV-Quelle verwendet wird. Beide Adressen werden vor dem Speichern geprüft. Hat die Bridge mehrere Entertainment-Bereiche, kannst du danach einen anderen wählen.",
         "data": {
           "tv_host": "IP-Adresse des Fernsehers",
-          "hue_host": "IP-Adresse der Hue Bridge"
+          "hue_host": "IP-Adresse der Hue Bridge",
+          "adb_source": "Sensor für die TV-Quelle über ADB (der Fernseher fragt einmal nach der Erlaubnis zum Debuggen)"
         }
       },
       "reconfigure_cert": {
         "title": "Zertifikat der Hue Bridge",
         "description": "Die Hue Bridge zeigt jetzt ein anderes Zertifikat als das bei der Einrichtung gespeicherte. Das ist nach einem Firmware-Update oder Zurücksetzen der Bridge normal, kann aber auch bedeuten, dass sich etwas in deinem Netzwerk als Bridge ausgibt. Vertraue dem neuen Zertifikat nur, wenn du die Änderung erwartet hast.\n\nFingerabdruck des neuen Zertifikats (SHA-256, Anfang): {fingerprint}"
+      },
+      "reconfigure_area": {
+        "title": "Entertainment-Bereich",
+        "description": "Wähle den Entertainment-Bereich, an den gesendet wird. Deine Presets bleiben erhalten. Ein Bereich mit einem Fernseher hinter dem Namen wird bereits von diesem verwendet.",
+        "data": {
+          "entertainment_id": "Entertainment-Bereich"
+        }
+      },
+      "reauth_area": {
+        "title": "Entertainment-Bereich",
+        "description": "Den bisher verwendeten Entertainment-Bereich gibt es auf dieser Bridge nicht. Wähle einen anderen. Deine Presets bleiben erhalten. Ein Bereich mit einem Fernseher hinter dem Namen wird bereits von diesem verwendet.",
+        "data": {
+          "entertainment_id": "Entertainment-Bereich"
+        }
       }
     },
     "progress": {
@@ -80,13 +96,14 @@
       "no_tv": "Wähle einen Fernseher aus der Liste oder gib seine IP-Adresse ein.",
       "no_bridge": "Wähle eine Hue Bridge aus der Liste oder gib ihre IP-Adresse ein.",
       "tv_not_found": "Unter dieser Adresse antwortet kein kompatibler Philips-Fernseher. Schalte den Fernseher ein und prüfe die Adresse.",
-      "bridge_not_found": "Unter dieser Adresse antwortet keine kompatible Hue Bridge."
+      "bridge_not_found": "Unter dieser Adresse antwortet keine kompatible Hue Bridge.",
+      "area_in_use": "Dieser Entertainment-Bereich wird bereits von einem anderen Eintrag verwendet."
     },
     "abort": {
       "already_configured": "Dieser Entertainment-Bereich ist bereits eingerichtet.",
       "no_areas": "Die Bridge hat keine Entertainment-Bereiche. Lege zuerst einen in der Hue-App an.",
       "reauth_successful": "Die Kopplung wurde erneuert.",
-      "reconfigure_successful": "Die Adressen wurden aktualisiert."
+      "reconfigure_successful": "Die Einstellungen wurden aktualisiert."
     }
   },
   "options": {
@@ -170,6 +187,10 @@
       "name": "Preset aktivieren",
       "description": "Wechselt das Ambilight-TV-+-Hue-Sync-Preset (per Name oder ID).",
       "fields": {
+        "config_entry_id": {
+          "name": "Fernseher",
+          "description": "Für welchen Fernseher, falls mehrere eingerichtet sind. Alle, wenn das Feld leer bleibt."
+        },
         "preset": {
           "name": "Preset",
           "description": "Name des Presets, z. B. Game"
@@ -178,16 +199,32 @@
     },
     "start": {
       "name": "Synchronisierung starten",
-      "description": "Beginnt, die Ambilight-Farben des Fernsehers an die Hue-Lampen zu senden."
+      "description": "Beginnt, die Ambilight-Farben des Fernsehers an die Hue-Lampen zu senden.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Fernseher",
+          "description": "Für welchen Fernseher, falls mehrere eingerichtet sind. Alle, wenn das Feld leer bleibt."
+        }
+      }
     },
     "stop": {
       "name": "Synchronisierung stoppen",
-      "description": "Beendet die Übertragung und stellt die Lampen wieder her."
+      "description": "Beendet die Übertragung und stellt die Lampen wieder her.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Fernseher",
+          "description": "Für welchen Fernseher, falls mehrere eingerichtet sind. Alle, wenn das Feld leer bleibt."
+        }
+      }
     },
     "set_preset_value": {
       "name": "Preset-Wert setzen",
       "description": "Ändert eine Einstellung eines Presets, zum Beispiel die maximale Helligkeit. Die Änderung wird gespeichert.",
       "fields": {
+        "config_entry_id": {
+          "name": "Fernseher",
+          "description": "Für welchen Fernseher, falls mehrere eingerichtet sind. Alle, wenn das Feld leer bleibt."
+        },
         "preset": {
           "name": "Preset",
           "description": "Name oder ID des Presets. Bleibt das Feld leer, wird das aktive Preset verwendet."

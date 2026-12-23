@@ -176,6 +176,10 @@ data:
   value: 60
 ```
 
+**TV and Hue area** in the panel shows which TV drives which Hue entertainment area, and lets an administrator change it; two TVs can swap their areas. **Add TV** there opens the setup for another one: choose the TV, enter its PIN and pick its area. The link button is not needed for a bridge that is already linked.
+
+With more than one TV, choose which one the panel controls at the top of the page. The actions are for all TVs unless you fill in the *TV* field (`config_entry_id`).
+
 Changing presets (and importing them) needs an administrator; starting, stopping and switching presets does not.
 
 ### Live colors for custom cards
@@ -202,7 +206,7 @@ A message arrives at once, and then at most 5 times per second, only when someth
 - `lights`: the name of each Hue light in the Hue app and its RGB from 0 to 1, with the brightness applied. Empty while the stream is stopped.
 - `tv`: the RGB values from 0 to 255 that the TV measures along each side, or `null` while the TV does not answer. They are also sent without the stream, but change only about once per second then.
 
-With more than one TV, add `entry_id`.
+With more than one TV, add `entry_id`. The *TV color* sensor is not meant for this: it changes at most every 10 seconds, to keep the database small.
 
 ### Optional: automatic start and stop, a preset per input
 
@@ -213,9 +217,11 @@ Open **Automatic start** in the panel, or the integration in **Settings → Devi
   It acts when the TV or the input *changes*, so a sync you stopped by hand stays stopped until then. If an automatic start cannot reach the bridge, it is tried again.
 - *Preset for HDMI 1 to 4, apps and other inputs*: the preset that is activated when the TV switches to that input.
 
+An input counts once the TV stays on it: 2 seconds, or 15 seconds when it leaves HDMI for an app or another input. Opening the TV's home screen or menu for a moment therefore changes nothing.
+
 ### When the TV or the bridge has a new address, or stops accepting the integration
 
-- **Reconfigure** (on the integration's menu) changes the TV and bridge IP addresses; both are checked first. If the bridge shows another certificate than the saved one, you are asked to confirm it.
+- **Reconfigure** (on the integration's menu) changes the TV and bridge IP addresses, the entertainment area (your presets are kept) and whether the TV source sensor (ADB) is used. Both addresses are checked first. If the bridge shows another certificate than the saved one, you are asked to confirm it.
 - If the pairing with the TV, the Hue key, or the bridge's certificate stops being accepted, Home Assistant offers a repair that renews just that part.
 - **Download diagnostics** (same menu) gives a report for bug reports; addresses, keys and passwords are removed from it.
 
@@ -276,12 +282,15 @@ REST-based approaches queue up with several lights. The bridge-to-light radio ho
 ## Development
 
 ```
-pip install -r requirements_test.txt        # Python 3.12
+pip install -r requirements_test.txt            # Home Assistant 2025.1, Python 3.12
+# or: pip install -r requirements_test_current.txt   # the current Home Assistant, Python 3.14
 pytest
 node --test tests/panel.test.mjs
 ```
 
 The tests run in a real Home Assistant core with a fake TV and bridge, so no devices are needed.
+
+The panel's texts are in English in `frontend/panel.js`; `frontend/lang/<language>.json` maps each of them to another language. A test checks that none is missing.
 
 ## License
 

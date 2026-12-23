@@ -29,6 +29,8 @@ from .const import (
     EXTRA_LIGHT_MAX_HZ,
     EXTRA_SEPARATE,
     EXTRA_SMOOTHING,
+    INPUT_LEAVE_HDMI_S,
+    INPUT_SETTLE_S,
     MESH_MAX_HZ,
     MESH_PLATFORMS,
     ONOFF_MIN_S,
@@ -50,8 +52,10 @@ from .const import (
     TV_MENU_VIDEO_STYLE,
     TV_STYLE_DEFAULT,
     TV_BACKOFF_MAX_S,
+    TV_COLOR_SENSOR_S,
     TV_STYLE_POLL_S,
     TV_VIDEO_STYLES,
+    TV_WAKE_S,
     ZONE_MODES,
 )
 
@@ -298,15 +302,20 @@ def unique_name(name: str, taken: list[str]) -> str:
     return out
 
 
+def preset_store(hass: HomeAssistant, entry_id: str) -> Store:
+    return Store(hass, STORE_VERSION, f"{DOMAIN}.{entry_id}")
+
+
 class Manager:
     def __init__(self, hass: HomeAssistant, entry, signal: str):
         self.hass = hass
         self.entry = entry
         self.signal = signal
-        self.color_signal = f"{signal}_color"  # its own signal: it changes every second, the rest hardly ever
+        self.color_signal = f"{signal}_color"  # its own signal: it changes often, the rest hardly ever
         self.viewers = 0  # open panels
         self._restore_scene = f"{DOMAIN}_restore_{entry.entry_id}".lower()  # one per entry: they run side by side
-        self._store = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}")
+        self._store = preset_store(hass, entry.entry_id)
+        self._unsaved = False
         self.presets: dict[str, dict] = {}
         self.active = DEFAULT_ACTIVE
         # Live values of the active preset, read by the streamer thread; "tv" = emulated TV style.
@@ -328,6 +337,8 @@ class Manager:
         self._tv_layer: dict | None = None  # the TV ring read last while not streaming
         self.tv_online = False  # the TV answers (and is not in standby)
         self._tv_misses = 0
+        self._input: str | None = None  # the SOURCE_KEYS entry the TV settled on, see on_tv_source
+        self._input_timer: asyncio.TimerHandle | None = None
         self._auto_prev: bool | None = None  # what the auto start / stop saw last, to act only on changes
         self._auto_retry: asyncio.TimerHandle | None = None
         self._auto_failures = 0
@@ -336,6 +347,7 @@ class Manager:
         self._auth_reported = False
         self._nettest_lock = asyncio.Lock()
         self.streamer.on_auth_error = self._auth_failed_threadsafe
+        self.streamer.on_channels = lambda chans: hass.loop.call_soon_threadsafe(self._channels_read, chans)
 
     # ---- state ---------------------------------------------------------
     async def async_load(self) -> None:
@@ -361,9 +373,13 @@ class Manager:
         self._apply_active()
 
     def _save(self) -> None:
-        self._store.async_delay_save(
-            lambda: {"active": self.active, "presets": self.presets, "defaults_version": DEFAULTS_VERSION}, 1
-        )
+        self._unsaved = True
+        self._store.async_delay_save(self._data_to_save, 1)
+
+    @callback
+    def _data_to_save(self) -> dict:
+        self._unsaved = False
+        return {"active": self.active, "presets": self.presets, "defaults_version": DEFAULTS_VERSION}
 
     def _apply_active(self) -> None:
         p = self.presets[self.active]
@@ -517,13 +533,46 @@ class Manager:
 
     @callback
     def on_tv_source(self, source: str | None) -> None:
-        """The TV switched to another input: pick that input's preset, and start or stop if so configured."""
-        key = self.source_key(source)
-        pid = self.entry.options.get(OPT_PRESET_PREFIX + key) if key else None
-        if pid and pid in self.presets and pid != self.active:
-            self.activate(pid)
+        """The TV shows another input, or the input is not known (None). Acts once the TV stays on it for a moment."""
+        self._cancel_input_timer()
         self.notify()
+        key = self.source_key(source)
+        if key is None or key == self._input or self._closing:
+            return  # not known (the ADB link is down for a moment), or back where it was
+        if self._input is None:
+            self._settle_input(key)
+            return
+        leaves_hdmi = self._input.startswith("hdmi") and not key.startswith("hdmi")
+        self._input_timer = self.hass.loop.call_later(
+            INPUT_LEAVE_HDMI_S if leaves_hdmi else INPUT_SETTLE_S, self._settle_input, key
+        )
+
+    @callback
+    def _cancel_input_timer(self) -> None:
+        if self._input_timer:
+            self._input_timer.cancel()
+            self._input_timer = None
+
+    @callback
+    def _settle_input(self, key: str) -> None:
+        """Pick the preset of the input the TV is on now, and start or stop if so configured."""
+        self._input_timer = None
+        self._input = key
+        pid = self.entry.options.get(OPT_PRESET_PREFIX + key)
+        if pid in self.presets and pid != self.active:
+            self.activate(pid)
         self._evaluate_auto()
+
+    @callback
+    def _tv_switched(self, online: bool) -> None:
+        """The TV was switched on or off (standby)."""
+        self.tv_online = online
+        self._cancel_input_timer()
+        self._input = None  # it may come back on another input
+        if online and self.adb:
+            self.on_tv_source(self.adb.source)
+        self._evaluate_auto()
+        self.notify()
 
     @callback
     def options_changed(self) -> None:
@@ -574,13 +623,8 @@ class Manager:
             return
         wanted = self.tv_online
         if mode == AUTO_HDMI and wanted:
-            source = self.source_key(self.adb.source if self.adb else None)
-            if source is None:
-                # The input is not known (the ADB link is down for a moment): keep what was decided, so that a
-                # short ADB drop does not stop a film.
-                wanted = bool(self._auto_prev)
-            else:
-                wanted = source.startswith("hdmi")
+            # Not known yet: keep what was decided.
+            wanted = self._input.startswith("hdmi") if self._input else bool(self._auto_prev)
         if wanted == self._auto_prev:
             return
         self._auto_prev = wanted  # only changes act, so a stop by hand is not undone while the TV stays as it is
@@ -678,8 +722,11 @@ class Manager:
     async def async_shutdown(self) -> None:
         """Home Assistant stops, or the entry is unloaded: stop for good and put all lights back."""
         self._closing = True
+        self._cancel_input_timer()
         await self.async_stop()
         await self._stop_extra()
+        if self._unsaved:  # not left to the timer: a reload reads the file now, and a removal deletes it
+            await self._store.async_save(self._data_to_save())
 
     async def async_refresh_channels(self) -> None:
         try:
@@ -692,6 +739,12 @@ class Manager:
                 self.auth_failed("cert")
                 return
             _LOGGER.debug("could not read entertainment channels: %s", exc)
+            return
+        self._channels_read(channels)
+
+    @callback
+    def _channels_read(self, channels: list[dict]) -> None:
+        if self._closing:
             return
         moved = False
         for p in self.presets.values():
@@ -752,7 +805,7 @@ class Manager:
                 if tv and tv != self.settings.get("tv"):
                     self.settings["tv"] = tv
                     self.notify()
-                # A TV that is off or unreachable is asked less and less often, up to every 30 s.
+                # A TV that is off or unreachable is asked less and less often, up to every TV_BACKOFF_MAX_S.
                 wait = TV_STYLE_POLL_S if tv else min(TV_BACKOFF_MAX_S, wait * 2)
             else:
                 wait = TV_STYLE_POLL_S
@@ -798,6 +851,8 @@ class Manager:
             try:
                 power = session.get(f"{base}/powerstate", timeout=2)
                 return power.ok and str(power.json().get("powerstate", "")).lower() == "standby"
+            except requests.ConnectTimeout:
+                raise  # nothing is there: asking for the colors would only take another two seconds
             except (requests.RequestException, ValueError, AttributeError):
                 return False
 
@@ -820,30 +875,39 @@ class Manager:
                 _LOGGER.debug("could not read the average Ambilight color: %r", exc)
                 return None
 
+        def in_standby_streaming() -> bool:
+            try:
+                return in_standby()
+            except requests.RequestException:
+                return False
+
         wait = 1.0
         standby, power_due = False, 0.0
+        shown_at = -1e9  # when the sensor was updated last
+        shown: tuple[int, int, int] | None = self.tv_color
         while True:
             # While streaming, the stream's own reads are used instead of asking the TV a second time. Some TVs may
             # keep answering those in standby, so the power state still has to be asked for.
             layer = self.streamer.fresh_layer()
             if layer:
                 if standby or time.monotonic() >= power_due:
-                    standby = await self.hass.async_add_executor_job(in_standby)
+                    standby = await self.hass.async_add_executor_job(in_standby_streaming)
                     power_due = time.monotonic() + POWER_CHECK_S
                 color = None if standby else self._average_color(layer)
             else:
                 standby, power_due = False, 0.0
                 color = await self.hass.async_add_executor_job(fetch)
-            if color != self.tv_color:
-                self.tv_color = color
+            self.tv_color = color
+            now = time.monotonic()
+            if color != shown and (not color or not shown or now - shown_at >= TV_COLOR_SENSOR_S):
+                shown, shown_at = color, now
                 async_dispatcher_send(self.hass, self.color_signal)
             self._tv_misses = 0 if color else self._tv_misses + 1
             online = bool(color) or (self.tv_online and self._tv_misses < 3)  # one lost answer is not "off"
             if online != self.tv_online:
-                self.tv_online = online
-                self._evaluate_auto()
-                self.notify()
-            wait = 1.0 if color else min(TV_BACKOFF_MAX_S, wait * 2)  # back off while the TV does not answer
+                self._tv_switched(online)
+            automatic = self.entry.options.get(OPT_AUTO, AUTO_OFF) != AUTO_OFF
+            wait = 1.0 if color else min(TV_WAKE_S if automatic else TV_BACKOFF_MAX_S, wait * 2)  # back off while the TV does not answer
             await asyncio.sleep(wait)
 
     # ---- non-Hue lights --------------------------------------------------

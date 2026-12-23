@@ -29,6 +29,7 @@
       },
       "area": {
         "title": "Entertainment area",
+        "description": "Choose the entertainment area with the Hue lights for this TV. An area with a TV after its name is already used by that TV.",
         "data": {
           "entertainment_id": "Entertainment area"
         }
@@ -57,16 +58,31 @@
         "description": "The Hue bridge now shows a different certificate than the one saved when this integration was set up. That is normal after a bridge firmware update or reset, but it can also mean that something on your network is pretending to be the bridge. Trust the new certificate only if you expected the change.\n\nNew certificate fingerprint (SHA-256, start): {fingerprint}"
       },
       "reconfigure": {
-        "title": "Change the addresses",
-        "description": "Enter the new IP addresses of the TV and the Hue bridge. Both are checked before they are saved.",
+        "title": "Change the settings",
+        "description": "The IP addresses of the TV and the Hue bridge, and whether the TV source sensor is used. Both addresses are checked before they are saved. If the bridge has more than one entertainment area, you can choose another one next.",
         "data": {
           "tv_host": "TV IP address",
-          "hue_host": "Hue bridge IP address"
+          "hue_host": "Hue bridge IP address",
+          "adb_source": "TV source sensor via ADB (the TV asks once to allow debugging)"
         }
       },
       "reconfigure_cert": {
         "title": "Hue bridge certificate",
         "description": "The Hue bridge now shows a different certificate than the one saved when this integration was set up. That is normal after a bridge firmware update or reset, but it can also mean that something on your network is pretending to be the bridge. Trust the new certificate only if you expected the change.\n\nNew certificate fingerprint (SHA-256, start): {fingerprint}"
+      },
+      "reconfigure_area": {
+        "title": "Entertainment area",
+        "description": "Choose the entertainment area to stream to. Your presets are kept. An area with a TV after its name is already used by that TV.",
+        "data": {
+          "entertainment_id": "Entertainment area"
+        }
+      },
+      "reauth_area": {
+        "title": "Entertainment area",
+        "description": "The entertainment area used so far is not on this bridge. Choose another one. Your presets are kept. An area with a TV after its name is already used by that TV.",
+        "data": {
+          "entertainment_id": "Entertainment area"
+        }
       }
     },
     "progress": {
@@ -80,13 +96,14 @@
       "no_tv": "Choose a TV from the list or type its IP address.",
       "no_bridge": "Choose a Hue bridge from the list or type its IP address.",
       "tv_not_found": "No compatible Philips TV answers at this address. Switch the TV on and check the address.",
-      "bridge_not_found": "No compatible Hue bridge answers at this address."
+      "bridge_not_found": "No compatible Hue bridge answers at this address.",
+      "area_in_use": "This entertainment area is already used by another entry."
     },
     "abort": {
       "already_configured": "This entertainment area is already configured.",
       "no_areas": "The bridge has no entertainment areas. Create one in the Hue app first.",
       "reauth_successful": "The pairing was renewed.",
-      "reconfigure_successful": "The addresses were updated."
+      "reconfigure_successful": "The settings were updated."
     }
   },
   "options": {
@@ -170,6 +187,10 @@
       "name": "Activate preset",
       "description": "Switch the Ambilight TV + Hue Sync preset (by name or id).",
       "fields": {
+        "config_entry_id": {
+          "name": "TV",
+          "description": "Which TV this is for, if more than one is set up. All of them when left empty."
+        },
         "preset": {
           "name": "Preset",
           "description": "Preset name, e.g. Game"
@@ -178,16 +199,32 @@
     },
     "start": {
       "name": "Start the sync",
-      "description": "Start streaming the TV's Ambilight colors to the Hue lights."
+      "description": "Start streaming the TV's Ambilight colors to the Hue lights.",
+      "fields": {
+        "config_entry_id": {
+          "name": "TV",
+          "description": "Which TV this is for, if more than one is set up. All of them when left empty."
+        }
+      }
     },
     "stop": {
       "name": "Stop the sync",
-      "description": "Stop streaming and put the lights back as they were."
+      "description": "Stop streaming and put the lights back as they were.",
+      "fields": {
+        "config_entry_id": {
+          "name": "TV",
+          "description": "Which TV this is for, if more than one is set up. All of them when left empty."
+        }
+      }
     },
     "set_preset_value": {
       "name": "Set a preset value",
       "description": "Change one setting of a preset, for example the maximum brightness. The change is saved.",
       "fields": {
+        "config_entry_id": {
+          "name": "TV",
+          "description": "Which TV this is for, if more than one is set up. All of them when left empty."
+        },
         "preset": {
           "name": "Preset",
           "description": "Preset name or id. The active preset when left empty."

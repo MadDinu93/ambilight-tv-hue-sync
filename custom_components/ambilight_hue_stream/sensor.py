@@ -21,7 +21,7 @@ async def async_setup_entry(hass, entry, async_add_entities):
 
 
 class TvColor(AmbiHueEntity, SensorEntity):
-    """Average Ambilight color (#rrggbb, rgb_color attribute), polled once a second."""
+    """Average Ambilight color (#rrggbb, rgb_color attribute), updated every 10 seconds at most (see ws_colors for live ones)."""
 
     _attr_icon = "mdi:palette"
     _unrecorded_attributes = frozenset({"rgb_color"})  # the same value as the state

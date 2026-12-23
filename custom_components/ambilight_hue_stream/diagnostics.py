@@ -16,12 +16,14 @@ from .const import (
     CONF_HUE_HOST,
     CONF_HUE_USER,
     CONF_TV_HOST,
+    CONF_TV_NAME,
     CONF_TV_PASS,
     CONF_TV_USER,
 )
 
 TO_REDACT = {
     CONF_TV_HOST,
+    CONF_TV_NAME,
     CONF_TV_USER,
     CONF_TV_PASS,
     CONF_HUE_HOST,

@@ -29,6 +29,7 @@
       },
       "area": {
         "title": "Zonă de divertisment",
+        "description": "Alege zona de divertisment cu becurile Hue pentru acest televizor. O zonă cu un televizor după nume este deja folosită de acel televizor.",
         "data": {
           "entertainment_id": "Zonă de divertisment"
         }
@@ -57,16 +58,31 @@
         "description": "Bridge-ul Hue prezintă acum alt certificat decât cel salvat la configurarea integrării. Este normal după o actualizare de firmware sau o resetare a bridge-ului, dar poate însemna și că altceva din rețeaua ta se dă drept bridge. Acceptă noul certificat doar dacă te așteptai la schimbare.\n\nAmprenta noului certificat (SHA-256, început): {fingerprint}"
       },
       "reconfigure": {
-        "title": "Schimbă adresele",
-        "description": "Introdu noile adrese IP ale televizorului și ale bridge-ului Hue. Ambele sunt verificate înainte de salvare.",
+        "title": "Schimbă setările",
+        "description": "Adresele IP ale televizorului și ale bridge-ului Hue și folosirea senzorului pentru sursa TV. Ambele adrese sunt verificate înainte de salvare. Dacă bridge-ul are mai multe zone de divertisment, poți alege alta la pasul următor.",
         "data": {
           "tv_host": "Adresa IP a televizorului",
-          "hue_host": "Adresa IP a bridge-ului Hue"
+          "hue_host": "Adresa IP a bridge-ului Hue",
+          "adb_source": "Senzor pentru sursa TV prin ADB (televizorul cere o singură dată permisiunea de depanare)"
         }
       },
       "reconfigure_cert": {
         "title": "Certificatul bridge-ului Hue",
         "description": "Bridge-ul Hue prezintă acum alt certificat decât cel salvat la configurarea integrării. Este normal după o actualizare de firmware sau o resetare a bridge-ului, dar poate însemna și că altceva din rețeaua ta se dă drept bridge. Acceptă noul certificat doar dacă te așteptai la schimbare.\n\nAmprenta noului certificat (SHA-256, început): {fingerprint}"
+      },
+      "reconfigure_area": {
+        "title": "Zonă de divertisment",
+        "description": "Alege zona de divertisment către care se trimit culorile. Preseturile tale se păstrează. O zonă cu un televizor după nume este deja folosită de acel televizor.",
+        "data": {
+          "entertainment_id": "Zonă de divertisment"
+        }
+      },
+      "reauth_area": {
+        "title": "Zonă de divertisment",
+        "description": "Zona de divertisment folosită până acum nu există pe acest bridge. Alege alta. Preseturile tale se păstrează. O zonă cu un televizor după nume este deja folosită de acel televizor.",
+        "data": {
+          "entertainment_id": "Zonă de divertisment"
+        }
       }
     },
     "progress": {
@@ -80,13 +96,14 @@
       "no_tv": "Alege un televizor din listă sau scrie adresa lui IP.",
       "no_bridge": "Alege un bridge Hue din listă sau scrie adresa lui IP.",
       "tv_not_found": "Niciun televizor Philips compatibil nu răspunde la această adresă. Pornește televizorul și verifică adresa.",
-      "bridge_not_found": "Niciun bridge Hue compatibil nu răspunde la această adresă."
+      "bridge_not_found": "Niciun bridge Hue compatibil nu răspunde la această adresă.",
+      "area_in_use": "Această zonă de divertisment este deja folosită de altă intrare."
     },
     "abort": {
       "already_configured": "Această zonă de divertisment este deja configurată.",
       "no_areas": "Bridge-ul nu are zone de divertisment. Creează mai întâi una în aplicația Hue.",
       "reauth_successful": "Asocierea a fost reînnoită.",
-      "reconfigure_successful": "Adresele au fost actualizate."
+      "reconfigure_successful": "Setările au fost actualizate."
     }
   },
   "options": {
@@ -170,6 +187,10 @@
       "name": "Activează un preset",
       "description": "Schimbă presetul Ambilight TV + Hue Sync (după nume sau id).",
       "fields": {
+        "config_entry_id": {
+          "name": "Televizor",
+          "description": "Pentru care televizor, dacă sunt configurate mai multe. Toate, dacă rămâne gol."
+        },
         "preset": {
           "name": "Preset",
           "description": "Numele presetului, de exemplu Game"
@@ -178,16 +199,32 @@
     },
     "start": {
       "name": "Pornește sincronizarea",
-      "description": "Începe trimiterea culorilor Ambilight ale televizorului către luminile Hue."
+      "description": "Începe trimiterea culorilor Ambilight ale televizorului către luminile Hue.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Televizor",
+          "description": "Pentru care televizor, dacă sunt configurate mai multe. Toate, dacă rămâne gol."
+        }
+      }
     },
     "stop": {
       "name": "Oprește sincronizarea",
-      "description": "Oprește transmiterea și readuce luminile la starea de dinainte."
+      "description": "Oprește transmiterea și readuce luminile la starea de dinainte.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Televizor",
+          "description": "Pentru care televizor, dacă sunt configurate mai multe. Toate, dacă rămâne gol."
+        }
+      }
     },
     "set_preset_value": {
       "name": "Setează o valoare a unui preset",
       "description": "Schimbă o setare a unui preset, de exemplu luminozitatea maximă. Schimbarea este salvată.",
       "fields": {
+        "config_entry_id": {
+          "name": "Televizor",
+          "description": "Pentru care televizor, dacă sunt configurate mai multe. Toate, dacă rămâne gol."
+        },
         "preset": {
           "name": "Preset",
           "description": "Numele sau id-ul presetului. Dacă rămâne gol, presetul activ."

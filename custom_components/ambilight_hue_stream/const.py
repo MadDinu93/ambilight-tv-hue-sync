@@ -3,6 +3,7 @@
 DOMAIN = "ambilight_hue_stream"
 
 CONF_TV_HOST = "tv_host"
+CONF_TV_NAME = "tv_name"  # as the TV calls itself, for the panel
 CONF_TV_USER = "tv_user"
 CONF_TV_PASS = "tv_pass"
 CONF_HUE_HOST = "hue_host"
@@ -78,6 +79,12 @@ TV_MENU_BRIGHTNESS = 2130968780  # 0..10
 TV_MENU_SATURATION = 2130968782  # -2..2
 TV_STYLE_POLL_S = 2
 TV_BACKOFF_MAX_S = 15  # longest pause between requests to a TV that does not answer
+TV_WAKE_S = 3  # the same while automatic start is on, so that the lights follow soon after the TV is switched on
+TV_COLOR_SENSOR_S = 10  # the TV color sensor changes at most this often: every change is a row in the database
+# How long the TV has to stay on another input before it counts. Opening the TV's home screen or menu for a moment looks
+# like "app" (seen: mostly 5-15 s), which must not stop the sync or change the preset, so leaving HDMI takes longer.
+INPUT_SETTLE_S = 2
+INPUT_LEAVE_HDMI_S = 15
 CHANNEL_REFRESH_S = 30  # how often the light positions are re-read from the bridge (while streaming or the panel is open)
 POWER_CHECK_S = 5  # while streaming: how often the TV is asked whether it went to standby
 AUTO_RETRY_S = (15, 30, 60, 120, 300)  # pauses between attempts when an automatic start did not get through

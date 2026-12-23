@@ -1,5 +1,10 @@
 activate_preset:
   fields:
+    config_entry_id: &tv
+      required: false
+      selector:
+        config_entry:
+          integration: ambilight_hue_stream
     preset:
       required: true
       example: Game
@@ -7,11 +12,16 @@ activate_preset:
         text:
 
 start:
+  fields:
+    config_entry_id: *tv
 
 stop:
+  fields:
+    config_entry_id: *tv
 
 set_preset_value:
   fields:
+    config_entry_id: *tv
     preset:
       required: false
       example: Movie

@@ -3,15 +3,19 @@
 import asyncio
 import types
 from datetime import timedelta
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 import requests
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import callback
-from pytest_homeassistant_custom_component.common import async_mock_service
+from homeassistant.exceptions import ServiceValidationError
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
+from homeassistant.util import dt as dt_util
+from pytest_homeassistant_custom_component.common import async_fire_time_changed, async_mock_service
 
-from custom_components.ambilight_hue_stream import websocket
+from custom_components.ambilight_hue_stream import areas, websocket
 from custom_components.ambilight_hue_stream.diagnostics import async_get_config_entry_diagnostics
 
 from .conftest import PKG, make_entry, until
@@ -329,3 +333,231 @@ async def test_automatic_start_is_set_from_the_panel(hass, integration):
     for refused in ({"mode": "hdmi"}, {"presets": {"app": "nope"}}):  # no ADB here; no such preset
         await send(**refused)
         assert connection.send_error.called and entry.options == {"auto_mode": "tv_on"}
+
+
+# ---------------------------------------------------------------- the TV's input
+@pytest.fixture
+def quick_inputs():
+    with patch(f"{PKG}.manager.INPUT_SETTLE_S", 0.02), patch(f"{PKG}.manager.INPUT_LEAVE_HDMI_S", 0.2):
+        yield
+
+
+async def on_hdmi(hass):
+    entry = make_entry(hass, options={"auto_mode": "hdmi", "preset_hdmi1": "movie", "preset_app": "relax"})
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    mgr.adb = Mock(source="hdmi1", stop=AsyncMock())
+    mgr._tv_switched(True)
+    await hass.async_block_till_done()
+    assert mgr.streamer.running and mgr.active == "movie"
+    return mgr
+
+
+async def test_a_short_look_at_the_home_screen_changes_nothing(hass, integration, quick_inputs):
+    mgr = await on_hdmi(hass)
+    mgr.activate("game")  # chosen by hand
+    for source in ("app", None, "app", "hdmi1"):
+        mgr.on_tv_source(source)
+        await asyncio.sleep(0.03)
+    await asyncio.sleep(0.3)
+    assert mgr.streamer.running and mgr.active == "game"
+
+
+async def test_staying_on_an_app_stops_the_sync(hass, integration, quick_inputs):
+    mgr = await on_hdmi(hass)
+    mgr.on_tv_source("app")
+    await until(lambda: not mgr.streamer.running)
+    assert mgr.active == "relax"
+    mgr.on_tv_source("hdmi1")
+    await until(lambda: mgr.streamer.running)
+    assert mgr.active == "movie"
+
+
+async def test_the_tv_may_come_back_on_another_input(hass, integration, quick_inputs):
+    mgr = await on_hdmi(hass)
+    mgr._tv_switched(False)
+    await until(lambda: not mgr.streamer.running)
+    mgr.adb.source = None
+    mgr._tv_switched(True)
+    await hass.async_block_till_done()
+    assert not mgr.streamer.running  # not known yet which input it shows
+    mgr.on_tv_source("app")
+    assert mgr.active == "relax"
+    await hass.async_block_till_done()
+    assert not mgr.streamer.running
+
+
+async def test_no_input_change_after_the_entry_was_unloaded(hass, integration, quick_inputs):
+    mgr = await on_hdmi(hass)
+    mgr.on_tv_source("app")
+    await hass.config_entries.async_unload(mgr.entry.entry_id)
+    assert mgr._input_timer is None
+
+
+# ---------------------------------------------------------------- polling the TV
+async def poll(hass, mgr, get, rounds):
+    """Run the color loop for some rounds without waiting. Returns the pauses it asked for."""
+    pauses, clock = [], types.SimpleNamespace(monotonic=lambda: sum(pauses))
+    done = asyncio.Event()
+
+    async def sleep(seconds):
+        pauses.append(seconds)
+        if len(pauses) >= rounds:
+            done.set()
+            await asyncio.Event().wait()
+
+    fast = types.SimpleNamespace(**vars(asyncio))
+    fast.sleep = sleep
+    with patch.object(requests.Session, "get", get), patch(f"{PKG}.manager.asyncio", fast), patch(f"{PKG}.manager.time", clock):
+        task = hass.async_create_background_task(mgr._color_loop(), "test")
+        await asyncio.wait_for(done.wait(), 10)
+        task.cancel()
+    return pauses
+
+
+@pytest.mark.parametrize(("mode", "longest"), [("off", 15), ("tv_on", 3)])
+async def test_a_tv_that_is_off_is_asked_often_only_for_the_automatic_start(hass, integration, mode, longest):
+    entry = make_entry(hass, options={"auto_mode": mode})
+    await hass.config_entries.async_setup(entry.entry_id)
+    asked = []
+
+    def get(self, url, **_):
+        asked.append(url)
+        raise requests.ConnectTimeout
+
+    pauses = await poll(hass, entry.runtime_data, get, 8)
+    assert max(pauses) == longest
+    assert len(asked) == 8  # one request per round, not a second one that also has to time out
+
+
+async def test_color_sensor_is_updated_every_ten_seconds_at_most(hass, integration):
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    from homeassistant.helpers.dispatcher import async_dispatcher_connect
+
+    seen, reads = [], []
+    async_dispatcher_connect(hass, mgr.color_signal, callback(lambda: seen.append(mgr.tv_color)))
+
+    def get(self, url, **_):
+        if url.endswith("powerstate"):
+            return Mock(ok=True, json=Mock(return_value={"powerstate": "On" if len(reads) < 35 else "Standby"}))
+        reads.append(1)
+        return Mock(status_code=200, json=Mock(return_value={"layer1": {"left": {"0": {"r": len(reads), "g": 0, "b": 0}}}}))
+
+    await poll(hass, mgr, get, 37)
+    assert seen == [(1, 0, 0), (11, 0, 0), (21, 0, 0), (31, 0, 0), None]
+
+
+# ---------------------------------------------------------------- more than one TV, removal
+async def test_actions_can_be_for_one_tv(hass, integration):
+    one, two = make_entry(hass), make_entry(hass, area="area-2")
+    await hass.config_entries.async_setup(one.entry_id)
+    await hass.async_block_till_done()
+    a, b = one.runtime_data, two.runtime_data
+
+    async def act(name, **data):
+        await hass.services.async_call("ambilight_hue_stream", name, data, blocking=True)
+
+    await act("start", config_entry_id=two.entry_id)
+    assert (a.streamer.running, b.streamer.running) == (False, True)
+    await act("start")
+    assert a.streamer.running
+    await act("stop", config_entry_id=one.entry_id)
+    assert (a.streamer.running, b.streamer.running) == (False, True)
+
+    b.save_preset(None, {"name": "Only here"})
+    await act("activate_preset", preset="only here")  # the other TV has no such preset
+    assert (a.active, b.active) == ("game", "only_here")
+    await act("set_preset_value", config_entry_id=one.entry_id, preset="game", key="brightness", value=33)
+    assert (a.presets["game"]["brightness"], b.presets["game"]["brightness"]) == (33, 90)
+    for data in ({"preset": "nope"}, {"preset": "only here", "config_entry_id": one.entry_id}, {"preset": "game", "config_entry_id": "x"}):
+        with pytest.raises(ServiceValidationError):
+            await act("activate_preset", **data)
+
+    connection = Mock()
+    websocket._reply(hass, connection, {"id": 1}, b)
+    answer = connection.send_result.call_args[0][1]
+    assert answer["entry_id"] == two.entry_id
+    assert [e["entry_id"] for e in answer["entries"]] == [one.entry_id, two.entry_id]
+
+
+async def test_deleting_the_integration_deletes_its_presets(hass, integration, hass_storage):
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    key = f"ambilight_hue_stream.{entry.entry_id}"
+    entry.runtime_data.set_tunable("game", "brightness", 42)  # not written yet
+    await hass.config_entries.async_reload(entry.entry_id)
+    assert hass_storage[key]["data"]["presets"]["game"]["brightness"] == 42
+    assert entry.runtime_data.presets["game"]["brightness"] == 42
+    entry.runtime_data.set_tunable("game", "brightness", 43)
+    await hass.config_entries.async_remove(entry.entry_id)
+    async_fire_time_changed(hass, dt_util.utcnow() + timedelta(minutes=1))
+    await hass.async_block_till_done()
+    assert key not in hass_storage
+
+
+async def test_source_sensor_goes_away_when_it_is_switched_off(hass, integration):
+    entry = make_entry(hass)
+    registry = er.async_get(hass)
+    registry.async_get_or_create("sensor", "ambilight_hue_stream", f"{entry.entry_id}_tv_source", config_entry=entry)
+    await hass.config_entries.async_setup(entry.entry_id)
+    assert registry.async_get_entity_id("sensor", "ambilight_hue_stream", f"{entry.entry_id}_tv_source") is None
+
+
+# ---------------------------------------------------------------- which TV drives which area
+@pytest.fixture
+def two_areas():
+    with (
+        patch(f"{PKG}.api.hue_entertainment_areas", return_value={"area-1": "Living", "area-2": "Bedroom", "area-3": "Attic"}),
+        patch(f"{PKG}.discovery.probe_tv", return_value={"name": "Philips", "model": "OLED"}) as probe,
+    ):
+        yield probe
+
+
+async def test_pairs_and_another_area(hass, integration, two_areas):
+    entry = make_entry(hass, title=f"{areas.TITLE}Living")
+    await hass.config_entries.async_setup(entry.entry_id)
+    entry.runtime_data.set_tunable("game", "brightness", 42)
+    await entry.runtime_data.async_start()
+    (pair,) = await areas.async_pairs(hass)
+    assert (pair["tv"], pair["area"], len(pair["areas"])) == ("Philips OLED", "area-1", 3)
+    two_areas.return_value = None  # the TV is off: its name is remembered
+    assert (await areas.async_pairs(hass))[0]["tv"] == "Philips OLED"
+
+    await areas.async_set_area(hass, entry, "area-3")
+    mgr = entry.runtime_data
+    assert (entry.unique_id, entry.data["entertainment_id"], entry.title) == ("area-3", "area-3", f"{areas.TITLE}Attic")
+    assert mgr.streamer.cfg["entertainment_id"] == "area-3" and mgr.streamer.running
+    assert mgr.presets["game"]["brightness"] == 42
+    with pytest.raises(ValueError):
+        await areas.async_set_area(hass, entry, "nope")
+
+
+async def test_two_tvs_swap_their_areas(hass, integration, two_areas):
+    one, two = make_entry(hass, title="Den"), make_entry(hass, area="area-2", title=f"{areas.TITLE}Bedroom")
+    await hass.config_entries.async_setup(one.entry_id)
+    await hass.async_block_till_done()
+    await two.runtime_data.async_start()
+    with pytest.raises(ValueError, match="already used"):
+        await areas.async_set_area(hass, one, "area-2")
+    await areas.async_set_area(hass, one, "area-2", swap=True)
+    assert [(e.unique_id, e.data["entertainment_id"], e.title) for e in (one, two)] == [
+        ("area-2", "area-2", "Den"), ("area-1", "area-1", f"{areas.TITLE}Living"),
+    ]
+    assert [e.runtime_data.streamer.running for e in (one, two)] == [False, True]
+
+
+async def test_devices_are_named_after_their_area_and_ids_stay(hass, integration, two_areas):
+    entry = make_entry(hass, title=f"{areas.TITLE}Living")
+    registry = er.async_get(hass)
+    old = registry.async_get_or_create(
+        "switch", "ambilight_hue_stream", f"{entry.entry_id}_stream", config_entry=entry, suggested_object_id="ambilight_tv_hue_sync_stream"
+    )
+    await hass.config_entries.async_setup(entry.entry_id)
+    (device,) = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert device.name == f"{areas.TITLE}Living"
+    assert hass.states.get(old.entity_id) is not None
+    await areas.async_set_area(hass, entry, "area-3")
+    assert dr.async_get(hass).async_get(device.id).name == f"{areas.TITLE}Attic"
+    assert hass.states.get(old.entity_id) is not None

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import requests
 import voluptuous as vol
 
 from homeassistant.components import websocket_api
@@ -12,6 +13,8 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
 
+from .api import ApiError
+from .areas import async_pairs, async_set_area
 from .const import AUTO_HDMI, AUTO_OFF, AUTO_TV_ON, DOMAIN, SOURCE_KEYS
 from .manager import MAX_IMPORT
 
@@ -42,12 +45,21 @@ def _lights(hass: HomeAssistant) -> list[dict]:
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_colors, ws_connection_test, ws_import, ws_detect_rate, ws_set_auto):
+    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_colors, ws_connection_test, ws_import, ws_detect_rate, ws_set_auto, ws_pairs, ws_set_area):
         websocket_api.async_register_command(hass, cmd)
 
 
+def _entries(hass: HomeAssistant) -> list[dict]:
+    """Every TV that is set up, for the choice in the panel."""
+    return [
+        {"entry_id": e.entry_id, "title": e.title}
+        for e in hass.config_entries.async_loaded_entries(DOMAIN)
+        if getattr(e, "runtime_data", None)
+    ]
+
+
 def _reply(hass, connection, msg, mgr):
-    connection.send_result(msg["id"], {**mgr.status(), "entry_id": mgr.entry.entry_id, "lights": _lights(hass)})
+    connection.send_result(msg["id"], {**mgr.status(), "entry_id": mgr.entry.entry_id, "entries": _entries(hass), "lights": _lights(hass)})
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/get", vol.Optional("entry_id"): str})
@@ -126,7 +138,7 @@ def ws_colors(hass, connection, msg):
         colors = streamer.hue_out if streamer and streamer.running else {}
         names = {c["id"]: c["name"] for c in current.hue_channels} if colors else {}
         lights = [{"name": names[i], "rgb": [round(v, 3) for v in rgb]} for i, rgb in colors.items() if names.get(i)]
-        if (data := {"running": bool(lights), "lights": lights, "tv": current.tv_edges() if current else None}) != sent:
+        if (data := {"running": bool(colors), "lights": lights, "tv": current.tv_edges() if current else None}) != sent:
             sent = data
             connection.send_message(websocket_api.event_message(msg["id"], data))
 
@@ -215,6 +227,36 @@ def ws_set_auto(hass, connection, msg):
     except ValueError as exc:
         return connection.send_error(msg["id"], "invalid", str(exc))
     _reply(hass, connection, msg, mgr)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/pairs", vol.Optional("entry_id"): str})
+@websocket_api.async_response
+async def ws_pairs(hass, connection, msg):
+    """Which TV drives which entertainment area, for all TVs."""
+    connection.send_result(msg["id"], {"pairs": await async_pairs(hass)})
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_area",
+        vol.Required("entry_id"): str,
+        vol.Required("area"): str,
+        vol.Optional("swap", default=False): bool,
+    }
+)
+@websocket_api.async_response
+async def ws_set_area(hass, connection, msg):
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
+    try:
+        await async_set_area(hass, mgr.entry, msg["area"], msg["swap"])
+    except ValueError as exc:
+        return connection.send_error(msg["id"], "invalid", str(exc))
+    except (ApiError, requests.RequestException):
+        return connection.send_error(msg["id"], "failed", "The Hue bridge does not answer")
+    connection.send_result(msg["id"], {"pairs": await async_pairs(hass), "entries": _entries(hass)})
 
 
 @websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/refresh_positions", vol.Optional("entry_id"): str})

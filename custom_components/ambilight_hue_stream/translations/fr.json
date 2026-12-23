@@ -29,6 +29,7 @@
       },
       "area": {
         "title": "Zone de divertissement",
+        "description": "Choisissez la zone de divertissement avec les lampes Hue de ce téléviseur. Une zone suivie du nom d'un téléviseur est déjà utilisée par celui-ci.",
         "data": {
           "entertainment_id": "Zone de divertissement"
         }
@@ -57,16 +58,31 @@
         "description": "Le pont Hue présente maintenant un autre certificat que celui enregistré lors de la configuration. C'est normal après une mise à jour du micrologiciel ou une réinitialisation du pont, mais cela peut aussi signifier que quelque chose sur votre réseau se fait passer pour le pont. N'acceptez le nouveau certificat que si vous vous attendiez à ce changement.\n\nEmpreinte du nouveau certificat (SHA-256, début) : {fingerprint}"
       },
       "reconfigure": {
-        "title": "Modifier les adresses",
-        "description": "Saisissez les nouvelles adresses IP du téléviseur et du pont Hue. Les deux sont vérifiées avant d'être enregistrées.",
+        "title": "Modifier les paramètres",
+        "description": "Les adresses IP du téléviseur et du pont Hue, et l'utilisation du capteur de la source TV. Les deux adresses sont vérifiées avant d'être enregistrées. Si le pont a plusieurs zones de divertissement, vous pourrez ensuite en choisir une autre.",
         "data": {
           "tv_host": "Adresse IP du téléviseur",
-          "hue_host": "Adresse IP du pont Hue"
+          "hue_host": "Adresse IP du pont Hue",
+          "adb_source": "Capteur de la source TV via ADB (le téléviseur demande une fois l'autorisation de débogage)"
         }
       },
       "reconfigure_cert": {
         "title": "Certificat du pont Hue",
         "description": "Le pont Hue présente maintenant un autre certificat que celui enregistré lors de la configuration. C'est normal après une mise à jour du micrologiciel ou une réinitialisation du pont, mais cela peut aussi signifier que quelque chose sur votre réseau se fait passer pour le pont. N'acceptez le nouveau certificat que si vous vous attendiez à ce changement.\n\nEmpreinte du nouveau certificat (SHA-256, début) : {fingerprint}"
+      },
+      "reconfigure_area": {
+        "title": "Zone de divertissement",
+        "description": "Choisissez la zone de divertissement à utiliser. Vos préréglages sont conservés. Une zone suivie du nom d'un téléviseur est déjà utilisée par celui-ci.",
+        "data": {
+          "entertainment_id": "Zone de divertissement"
+        }
+      },
+      "reauth_area": {
+        "title": "Zone de divertissement",
+        "description": "La zone de divertissement utilisée jusqu'ici n'existe pas sur ce pont. Choisissez-en une autre. Vos préréglages sont conservés. Une zone suivie du nom d'un téléviseur est déjà utilisée par celui-ci.",
+        "data": {
+          "entertainment_id": "Zone de divertissement"
+        }
       }
     },
     "progress": {
@@ -80,13 +96,14 @@
       "no_tv": "Choisissez un téléviseur dans la liste ou saisissez son adresse IP.",
       "no_bridge": "Choisissez un pont Hue dans la liste ou saisissez son adresse IP.",
       "tv_not_found": "Aucun téléviseur Philips compatible ne répond à cette adresse. Allumez le téléviseur et vérifiez l'adresse.",
-      "bridge_not_found": "Aucun pont Hue compatible ne répond à cette adresse."
+      "bridge_not_found": "Aucun pont Hue compatible ne répond à cette adresse.",
+      "area_in_use": "Cette zone de divertissement est déjà utilisée par une autre entrée."
     },
     "abort": {
       "already_configured": "Cette zone de divertissement est déjà configurée.",
       "no_areas": "Le pont n'a aucune zone de divertissement. Créez-en une d'abord dans l'application Hue.",
       "reauth_successful": "L'association a été renouvelée.",
-      "reconfigure_successful": "Les adresses ont été mises à jour."
+      "reconfigure_successful": "Les paramètres ont été mis à jour."
     }
   },
   "options": {
@@ -170,6 +187,10 @@
       "name": "Activer un préréglage",
       "description": "Change le préréglage d'Ambilight TV + Hue Sync (par nom ou identifiant).",
       "fields": {
+        "config_entry_id": {
+          "name": "Téléviseur",
+          "description": "Le téléviseur concerné, si plusieurs sont configurés. Tous si le champ reste vide."
+        },
         "preset": {
           "name": "Préréglage",
           "description": "Nom du préréglage, par exemple Game"
@@ -178,16 +199,32 @@
     },
     "start": {
       "name": "Démarrer la synchronisation",
-      "description": "Commence à envoyer les couleurs Ambilight du téléviseur aux lampes Hue."
+      "description": "Commence à envoyer les couleurs Ambilight du téléviseur aux lampes Hue.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Téléviseur",
+          "description": "Le téléviseur concerné, si plusieurs sont configurés. Tous si le champ reste vide."
+        }
+      }
     },
     "stop": {
       "name": "Arrêter la synchronisation",
-      "description": "Arrête la diffusion et remet les lampes comme elles étaient."
+      "description": "Arrête la diffusion et remet les lampes comme elles étaient.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Téléviseur",
+          "description": "Le téléviseur concerné, si plusieurs sont configurés. Tous si le champ reste vide."
+        }
+      }
     },
     "set_preset_value": {
       "name": "Définir une valeur de préréglage",
       "description": "Modifie un réglage d'un préréglage, par exemple la luminosité maximale. La modification est enregistrée.",
       "fields": {
+        "config_entry_id": {
+          "name": "Téléviseur",
+          "description": "Le téléviseur concerné, si plusieurs sont configurés. Tous si le champ reste vide."
+        },
         "preset": {
           "name": "Préréglage",
           "description": "Nom ou identifiant du préréglage. Le préréglage actif si le champ reste vide."

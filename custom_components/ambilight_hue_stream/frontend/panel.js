@@ -56,18 +56,20 @@ const defaultZone = (x, z) => Object.keys(NATIVE_ZONES).map(Number).sort((a, b) 
   const [ax, az] = zoneCenter(a), [bx, bz] = zoneCenter(b);
   return (ax - x) ** 2 + (az - z) ** 2 - ((bx - x) ** 2 + (bz - z) ** 2);
 })[0];
+const PLACES_Z = ["Below the TV", "Lower part", "Middle height", "Upper part", "Above the TV"];
+const PLACES_X = ["left of the TV", "left side", "center", "right side", "right of the TV"];
 // A position in words, as seen from the sofa. The screen's edges are at -1 and 1.
 const placeName = (x, z) => {
   const step = (v) => (v < -1.05 ? 0 : v < -0.33 ? 1 : v <= 0.33 ? 2 : v <= 1.05 ? 3 : 4);
-  return `${["Below the TV", "Lower part", "Middle height", "Upper part", "Above the TV"][step(z)]}, ${["left of the TV", "left side", "center", "right side", "right of the TV"][step(x)]}`;
+  return `${tr(PLACES_Z[step(z)])}, ${tr(PLACES_X[step(x)])}`;
 };
 const AUTO_MODES = [
   { value: "off", label: "Off (start and stop yourself)", short: "Off" },
   { value: "tv_on", label: "When the TV turns on", short: "With the TV", hint: "Starts with any input or app, and stops when the TV goes to standby. If you stop it yourself, it stays stopped until the TV has been off." },
-  { value: "hdmi", label: "Only on HDMI inputs", short: "On HDMI inputs", hint: "Stops on standby, and when the TV shows an app or another input. If you stop it yourself, it stays stopped until the TV leaves HDMI or has been off." },
+  { value: "hdmi", label: "Only on HDMI inputs", short: "On HDMI inputs", hint: "Stops on standby, and when the TV stays on an app or another input for about 15 seconds. If you stop it yourself, it stays stopped until the TV leaves HDMI or has been off." },
 ];
 const TV_INPUTS = { hdmi1: "HDMI 1", hdmi2: "HDMI 2", hdmi3: "HDMI 3", hdmi4: "HDMI 4", app: "Apps (Google TV, streaming)", other: "Other inputs (TV tuner)" };
-const lightName = (c) => (c.name ? `${c.id} · ${c.name}` : `Light ${c.id}`);
+const lightName = (c) => (c.name ? `${c.id} · ${c.name}` : tr("Light {id}", { id: c.id }));
 const SMOOTHING_MODES = [
   { value: "standard", label: "Standard (sliders below)", hint: "Colour and brightness smoothing follow the two sliders below." },
   { value: "native", label: "TV filter (experimental)", hint: "Uses the TV's own temporal filter (gamma, a filter in luminance/colour space, then a square root): brightness reacts quickly when a scene gets brighter (~0.15 s) and fades slowly when it gets darker (~0.4 s); colour settles in ~0.15 s. The smoothing sliders are ignored; Gain is also used by the filter." },
@@ -97,6 +99,20 @@ const DARK_CONTENT = [
   { value: "high", label: "High" },
 ];
 
+// The texts in this file are English; lang/<language>.json maps them to another language. A text that is missing there
+// stays English. {name} in a text is replaced by vars.name.
+let texts = {};
+const tr = (s, vars = {}) => (texts[s] ?? s).replace(/\{(\w+)\}/g, (all, k) => vars[k] ?? all);
+const LANGUAGES = ["de", "es", "fr", "nl", "ro"];
+async function loadTexts(language) {
+  const lang = String(language || "en").split("-")[0].toLowerCase();
+  if (!LANGUAGES.includes(lang)) return {};
+  try {
+    const r = await fetch(`/${D}_static/lang/${lang}.json`, { cache: "no-cache" });
+    return r.ok ? await r.json() : {};
+  } catch { return {}; }
+}
+
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 
 class AmbilightHuePanel extends HTMLElement {
@@ -119,24 +135,119 @@ class AmbilightHuePanel extends HTMLElement {
     const first = !this._hass;
     this._hass = hass;
     if (first) this._init();
+    else if (this._lang !== undefined && hass.language !== this._lang) this._setLanguage();
     const mb = this.shadowRoot.querySelector("ha-menu-button");
     if (mb) mb.hass = hass;
   }
   set narrow(v) { this._narrow = v; const mb = this.shadowRoot?.querySelector("ha-menu-button"); if (mb) mb.narrow = v; }
-  set panel(p) { this._entryId = p?.config?.entry_id; }
 
   _msg(type, extra = {}) {
     return this._hass.connection.sendMessagePromise({ type: `${D}/${type}`, entry_id: this._entryId, ...extra });
   }
 
+  async _setLanguage() {
+    const lang = this._lang = this._hass.language;
+    const loaded = await loadTexts(lang);
+    if (lang !== this._lang) return; // changed again meanwhile
+    texts = loaded;
+    if (this._draft) this._render();
+  }
+
+  // The TV chosen last in this browser, if it is still there; otherwise the first one.
+  async _getState() {
+    let saved = null;
+    try { saved = localStorage.getItem(`${D}_entry`); } catch { /* storage is blocked */ }
+    this._entryId = this._entryId || saved || undefined;
+    try { return await this._msg("get"); } catch (e) {
+      if (!this._entryId || e.code !== "not_found") throw e;
+      this._entryId = undefined;
+      return await this._msg("get");
+    }
+  }
+
+  // Which TV drives which entertainment area; only an administrator may see and change it.
+  async _loadPairs() {
+    try { this._pairs = (await this._msg("pairs")).pairs; } catch { this._pairs = null; }
+    this._renderPairs(); this._renderEntries();
+  }
+
+  // Home Assistant's own dialog for adding this integration: every TV is an entry of its own.
+  async _addTv() {
+    if (!this._confirmDiscard()) return;
+    await this._flush();
+    history.pushState(null, "", `/config/integrations/dashboard/add?domain=${D}`);
+    window.dispatchEvent(new CustomEvent("location-changed", { detail: { replace: false } }));
+  }
+
+  _tvName(p) {
+    const twins = this._pairs.filter((o) => o.tv === p.tv).length > 1;
+    return !p.tv ? p.host : twins ? `${p.tv} (${p.host})` : p.tv;
+  }
+
+  async _setArea(entryId, area) {
+    const pair = this._pairs.find((p) => p.entry_id === entryId);
+    const other = this._pairs.find((p) => p !== pair && p.area === area);
+    const name = pair.areas.find((a) => a.id === area)?.name;
+    if (other && !confirm(tr("{area} is used by {tv}. Swap the areas of the two TVs?", { area: name, tv: this._tvName(other) }))) { this._renderPairs(); return; }
+    this._pairsBusy = true; this._renderPairs();
+    try {
+      await this._flush();
+      const r = await this._msg("set_area", { entry_id: entryId, area, swap: !!other });
+      this._pairs = r.pairs;
+      this._state = { ...this._state, entries: r.entries };
+    } catch (e) { alert(tr("Could not save: {error}", { error: tr(String(e.message || e)) })); }
+    this._pairsBusy = false;
+    this._renderPairs(); this._renderEntries();
+  }
+
+  _renderPairs() {
+    const el = this.shadowRoot.getElementById("pairs");
+    if (!el) return;
+    const all = this._pairs || [];
+    this.shadowRoot.getElementById("pairs-fold").hidden = !all.length;
+    const areaName = (p) => p.areas.find((a) => a.id === p.area)?.name;
+    this.shadowRoot.getElementById("pairs-now").textContent = all.map((p) => `· ${this._tvName(p)} → ${areaName(p) ?? "?"}`).join(" ");
+    el.innerHTML = `<div class="muted">${tr("Each TV drives the Hue lights of its own entertainment area. Areas are made in the Hue app.")}</div>
+      ${all.map((p) => `<div class="field"><label for="area-${esc(p.entry_id)}">${esc(this._tvName(p))}</label>
+        <select id="area-${esc(p.entry_id)}" data-entry="${esc(p.entry_id)}" ${this._pairsBusy || !p.areas.length ? "disabled" : ""}>
+          ${areaName(p) ? "" : `<option value="" selected>${p.areas.length ? tr("The area used so far is gone, choose another one") : tr("The Hue bridge does not answer")}</option>`}
+          ${p.areas.map((a) => {
+            const other = all.find((o) => o !== p && o.area === a.id);
+            return `<option value="${esc(a.id)}" ${a.id === p.area ? "selected" : ""}>${esc(a.name)}${other ? ` (${esc(tr("used by {tv}", { tv: this._tvName(other) }))})` : ""}</option>`;
+          }).join("")}</select></div>`).join("")}
+      <div class="row btns"><button class="ghost" id="addtv">+ ${tr("Add TV")}</button></div>
+      <small class="muted">${tr("Switch the TV on first. It shows a PIN to enter; a Hue bridge that is already linked needs no button press.")}</small>`;
+    el.querySelector("#addtv").onclick = () => this._addTv();
+    el.querySelectorAll("select").forEach((s) => { s.onchange = () => { if (s.value) this._setArea(s.dataset.entry, s.value); }; });
+  }
+
+  // Another TV was chosen at the top.
+  async _switchEntry(id) {
+    if (id === this._entryId) return;
+    if (!this._confirmDiscard()) { this._renderEntries(); return; }
+    await this._flush();
+    if (this._unsub) this._unsub();
+    this._unsub = this._editId = this._draft = this._net = this._netErr = null;
+    this._detect = {};
+    this._built = false; // presets of two TVs can have the same id: keep nothing of what was typed
+    this._entryId = id;
+    try { localStorage.setItem(`${D}_entry`, id); } catch { /* storage is blocked */ }
+    await this._init();
+  }
+
   async _init() {
     try {
-      this._apply(await this._msg("get"));
+      if (this._lang !== this._hass.language) await this._setLanguage();
+      const state = await this._getState();
+      this._entryId = state.entry_id; // everything below is about this TV
+      this._apply(state);
       this._unsub = await this._hass.connection.subscribeMessage((ev) => {
         this._onUpdate({ ...this._state, ...ev, lights: this._state?.lights });
       }, { type: `${D}/subscribe`, entry_id: this._entryId });
+      this._loadPairs();
     } catch (e) {
-      this.shadowRoot.innerHTML = `<p style="padding:24px">Ambilight TV + Hue Sync: ${esc(e.message || e)}</p>`;
+      this._built = false;
+      this.shadowRoot.innerHTML = `<p style="padding:24px">Ambilight TV + Hue Sync: ${esc(tr(String(e.message || e)))}</p>`;
     }
   }
 
@@ -195,7 +306,7 @@ class AmbilightHuePanel extends HTMLElement {
   _nameDirty() { const n = this.shadowRoot.getElementById("pname"); return !!n && n.value.trim() !== this._draft.name; }
   _confirmDiscard() {
     if (!this._lightsDirty() && !this._nameDirty()) return true;
-    return confirm(`You have unsaved changes (${this._lightsDirty() ? "lights" : "name"}). Discard them?`);
+    return confirm(this._lightsDirty() ? tr("You have unsaved changes to the lights. Discard them?") : tr("You have not saved the new name. Discard it?"));
   }
   // A slider change is saved ~0.3 s later; make sure it lands on the preset it was made on before switching.
   async _flush() { if (this._savePending) await this._saveNow(); }
@@ -211,7 +322,7 @@ class AmbilightHuePanel extends HTMLElement {
       this._apply(state, true);
     } catch (e) {
       this._runBusy = false; this._renderStatus();
-      alert(e.message || String(e));
+      alert(tr(e.message || String(e)));
     }
   }
   async _activate(id) {
@@ -222,7 +333,7 @@ class AmbilightHuePanel extends HTMLElement {
       const state = await this._msg("activate", { preset: id });
       if (!same) this._editId = id;
       this._apply(state, same);
-    } catch (e) { alert(e.message || String(e)); }
+    } catch (e) { alert(tr(e.message || String(e))); }
   }
   async _edit(id) {
     if (id !== this._editId && !this._confirmDiscard()) { this._renderManage(); return; }
@@ -249,7 +360,7 @@ class AmbilightHuePanel extends HTMLElement {
       this._renderAuto(); this._renderPresets(); this._renderManage(); this._renderEditorHead(); this._renderLightsBar();
       return true;
     } catch (e) {
-      alert(`Could not save: ${e.message || e}`);  // e.g. a user who is not an administrator
+      alert(tr("Could not save: {error}", { error: tr(String(e.message || e)) }));  // e.g. a user who is not an administrator
       return false;
     }
   }
@@ -284,18 +395,18 @@ class AmbilightHuePanel extends HTMLElement {
     else this._draft.name = old;
   }
 
-  async _createPreset(base, label) {
+  async _createPreset(base, label, fresh = false) {
     const name = prompt(label, base);
     if (!name || !name.trim()) return;
     if (!this._confirmDiscard()) return;
     await this._flush();
-    const preset = base === "New preset" ? { name: name.trim(), source: "video" } : { ...this._draft, extra_lights: structuredClone(this._extras), name: name.trim() };
+    const preset = fresh ? { name: name.trim(), source: "video" } : { ...this._draft, extra_lights: structuredClone(this._extras), name: name.trim() };
     const r = await this._msg("save", { preset_id: null, preset });
     this._editId = r.preset_id;
     this._apply(r);
   }
-  _newPreset() { return this._createPreset("New preset", "Name of the new preset (starts from the default settings):"); }
-  _duplicatePreset() { return this._createPreset(`${this._draft.name} copy`, "Name of the copy:"); }
+  _newPreset() { return this._createPreset(tr("New preset"), tr("Name of the new preset (starts from the default settings):"), true); }
+  _duplicatePreset() { return this._createPreset(tr("{name} copy", { name: this._draft.name }), tr("Name of the copy:")); }
 
   _download(name, presets) {
     const blob = new Blob([JSON.stringify({ format: "ambilight_hue_stream.presets", version: 1, presets }, null, 2)], { type: "application/json" });
@@ -312,49 +423,53 @@ class AmbilightHuePanel extends HTMLElement {
     try {
       const data = JSON.parse(await file.text());
       const list = Array.isArray(data) ? data : Array.isArray(data?.presets) ? data.presets : data && typeof data === "object" && data.name ? [data] : null;
-      if (!list || !list.length) throw new Error("This file contains no presets.");
+      if (!list || !list.length) throw new Error(tr("This file contains no presets."));
       if (!this._confirmDiscard()) return;
       await this._flush();
       const r = await this._msg("import", { presets: list });
       this._editId = r.added[r.added.length - 1];
       this._apply(r);
-      alert(`Imported ${r.added.length} preset(s).` + (r.dropped_lights ? ` ${r.dropped_lights} non-Hue light(s) were left out because they do not exist in this Home Assistant.` : ""));
+      alert(tr("Presets imported: {n}.", { n: r.added.length }) + (r.dropped_lights ? ` ${tr("Non-Hue lights left out because they do not exist in this Home Assistant: {n}.", { n: r.dropped_lights })}` : ""));
     } catch (e) {
-      alert(`Import failed: ${e.message || e}`);
+      alert(tr("Import failed: {error}", { error: tr(String(e.message || e)) }));
     }
   }
 
   async _reset() {
-    if (!confirm("Reset all presets to the built-in defaults?")) return;
+    if (!confirm(tr("Reset all presets to the built-in defaults?"))) return;
     this._cancelSave();
     try {
       const state = await this._msg("reset");
       this._editId = state.active;
       this._apply(state);
-    } catch (e) { alert(e.message || String(e)); }
+    } catch (e) { alert(tr(e.message || String(e))); }
   }
 
   // ---------- render ----------
   // The page is built once; later updates only redraw the parts that changed, so the scroll position and the
   // open / closed sections survive.
   _render() {
-    if (!this._built) {
+    if (!this._built || this._builtWith !== texts) {
+      this._builtWith = texts;
       this.shadowRoot.innerHTML = `
         <style>${CSS}</style>
-        <div class="toolbar"><ha-menu-button></ha-menu-button><div class="title">Ambilight TV + Hue Sync</div></div>
+        <div class="toolbar"><ha-menu-button></ha-menu-button><div class="title">Ambilight TV + Hue Sync</div><div id="entries"></div></div>
         <div class="wrap">
           <div class="card ctl" id="status"></div>
-          <div class="card"><div class="h">Presets</div><div class="chips" id="presets"></div></div>
-          <details class="card fold" id="auto-fold"><summary><span>Automatic start <span class="muted" id="auto-now"></span></span></summary><div id="auto"></div></details>
+          <div class="card"><div class="h">${tr("Presets")}</div><div class="chips" id="presets"></div></div>
+          <details class="card fold" id="pairs-fold" hidden><summary><span>${tr("TV and Hue area")} <span class="muted" id="pairs-now"></span></span></summary><div id="pairs"></div></details>
+          <details class="card fold" id="auto-fold"><summary><span>${tr("Automatic start")} <span class="muted" id="auto-now"></span></span></summary><div id="auto"></div></details>
           <div class="card" id="editor"></div>
-          <details class="card fold" id="lights-fold"><summary>Light positions &amp; non-Hue lights</summary><div id="lights"></div></details>
-          <details class="card fold" id="manage"><summary>Manage presets</summary><div id="manage-body"></div></details>
-          <details class="card fold" id="nettest-fold"><summary>Connection test</summary><div id="nettest"></div></details>
+          <details class="card fold" id="lights-fold"><summary>${tr("Light positions and non-Hue lights")}</summary><div id="lights"></div></details>
+          <details class="card fold" id="manage"><summary>${tr("Manage presets")}</summary><div id="manage-body"></div></details>
+          <details class="card fold" id="nettest-fold"><summary>${tr("Connection test")}</summary><div id="nettest"></div></details>
         </div>`;
       const mb = this.shadowRoot.querySelector("ha-menu-button");
       mb.hass = this._hass; mb.narrow = this._narrow;
       this._built = true;
     }
+    this._renderEntries();
+    this._renderPairs();
     this._renderStatus();
     this._renderAuto();
     this._renderNetTest();
@@ -367,19 +482,34 @@ class AmbilightHuePanel extends HTMLElement {
     lf.ontoggle = () => { this._lightsOpen = lf.open; if (lf.open) this._renderDiagram(); };
   }
 
+  // Which TV this page is about; only shown when more than one is set up.
+  _renderEntries() {
+    const el = this.shadowRoot.getElementById("entries");
+    if (!el) return;
+    const all = this._state.entries || [];
+    if (all.length < 2) { el.innerHTML = ""; return; }
+    const label = (e) => {
+      const pair = this._pairs?.find((p) => p.entry_id === e.entry_id);
+      const title = e.title.replace(/^Ambilight TV \+ Hue Sync: /, "");
+      return pair ? `${this._tvName(pair)} → ${pair.areas.find((a) => a.id === pair.area)?.name ?? title}` : title;
+    };
+    el.innerHTML = `<select aria-label="${tr("TV")}">${all.map((e) => `<option value="${esc(e.entry_id)}" ${e.entry_id === this._entryId ? "selected" : ""}>${esc(label(e))}</option>`).join("")}</select>`;
+    el.querySelector("select").onchange = (e) => this._switchEntry(e.target.value);
+  }
+
   _renderStatus() {
     const el = this.shadowRoot.getElementById("status");
     if (!el) return;
     const s = this._state;
     const st = s.stats || {};
-    const text = s.running ? (s.reconnecting ? "Reconnecting to the Hue bridge…" : "Streaming") : s.error ? "Stopped: " + s.error : "Stopped";
+    const text = s.running ? (s.reconnecting ? tr("Reconnecting to the Hue bridge…") : tr("Streaming")) : s.error ? tr("Stopped: {error}", { error: tr(s.error) }) : tr("Stopped");
     const tvAmb = s.tv_style
-      ? s.tv_style.category === "off" ? "TV Ambilight off" : s.tv_style.category === "video" ? "Follow video · " + s.tv_style.name : s.tv_style.category === "audio" ? "Music (shown as Standard)" : "Fixed color (shown as warm white)"
+      ? s.tv_style.category === "off" ? tr("TV Ambilight off") : s.tv_style.category === "video" ? `${tr("Follow video")} · ${s.tv_style.name}` : s.tv_style.category === "audio" ? tr("Music (shown as Standard)") : tr("Fixed color (shown as warm white)")
       : "";
-    const facts = [`Preset: ${s.presets[s.active]?.name ?? "—"}`, s.tv_source ? `Source: ${s.tv_source}` : "", tvAmb, st.tv_reads_per_s ? `${st.tv_reads_per_s}/s · ${st.tv_read_median_ms} ms` : ""].filter(Boolean);
+    const facts = [tr("Preset: {name}", { name: s.presets[s.active]?.name ?? "—" }), s.tv_source ? tr("Source: {name}", { name: s.tv_source }) : "", tvAmb, st.tv_reads_per_s ? `${st.tv_reads_per_s}/s · ${st.tv_read_median_ms} ms` : ""].filter(Boolean);
     this._setHtml(el, `
       <div class="ctl-main">
-        <button class="run ${s.running ? "on" : ""}" id="run" ${this._runBusy ? "disabled" : ""}>${s.running ? "■ Stop" : "▶ Start"}</button>
+        <button class="run ${s.running ? "on" : ""}" id="run" ${this._runBusy ? "disabled" : ""}>${s.running ? `■ ${tr("Stop")}` : `▶ ${tr("Start")}`}</button>
         <div class="ctl-text"><b class="${s.error && !s.running ? "err" : ""}">${esc(text)}</b>
           <span class="muted">${facts.map(esc).join(" · ")}</span></div>
       </div>`);
@@ -392,16 +522,16 @@ class AmbilightHuePanel extends HTMLElement {
     const a = this._state.auto;
     if (!el || !a) return;
     const mode = AUTO_MODES.find((m) => m.value === a.mode) || AUTO_MODES[0];
-    this.shadowRoot.getElementById("auto-now").textContent = `· ${mode.short}`;
+    this.shadowRoot.getElementById("auto-now").textContent = `· ${tr(mode.short)}`;
     const off = a.has_adb ? "" : "disabled";
     this._setHtml(el, `
-      <div class="field"><label for="auto-mode">Start and stop automatically</label>
-        <select id="auto-mode">${AUTO_MODES.map((m) => `<option value="${m.value}" ${m === mode ? "selected" : ""} ${m.value === "hdmi" ? off : ""}>${m.label}</option>`).join("")}</select>
-        <small>${mode.hint ?? ""}</small></div>
-      <div class="sub">Preset per input <span class="muted">(activated when the TV switches to that input)</span></div>
-      ${a.has_adb ? "" : `<div class="muted">The TV source sensor (ADB) is switched off, so the TV's input is not known. HDMI inputs and a preset per input need it; it is chosen when the integration is added.</div>`}
-      ${Object.entries(TV_INPUTS).map(([k, name]) => `<div class="field"><label for="auto-${k}">${name}${a.input === k ? ` <span class="tag on">now</span>` : ""}</label>
-        <select id="auto-${k}" data-input="${k}" ${off}><option value="">Keep the active preset</option>${Object.entries(this._state.presets).map(([id, p]) => `<option value="${esc(id)}" ${a.presets[k] === id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>`).join("")}`);
+      <div class="field"><label for="auto-mode">${tr("Start and stop automatically")}</label>
+        <select id="auto-mode">${AUTO_MODES.map((m) => `<option value="${m.value}" ${m === mode ? "selected" : ""} ${m.value === "hdmi" ? off : ""}>${tr(m.label)}</option>`).join("")}</select>
+        <small>${mode.hint ? tr(mode.hint) : ""}</small></div>
+      <div class="sub">${tr("Preset per input")} <span class="muted">${tr("(activated when the TV stays on that input for a moment)")}</span></div>
+      ${a.has_adb ? "" : `<div class="muted">${tr("The TV source sensor (ADB) is switched off, so the TV's input is not known. HDMI inputs and a preset per input need it. Switch it on under Settings, Devices & services, Ambilight TV + Hue Sync, with Reconfigure in the menu (⋮).").replace("&", "&amp;")}</div>`}
+      ${Object.entries(TV_INPUTS).map(([k, name]) => `<div class="field"><label for="auto-${k}">${tr(name)}${a.input === k ? ` <span class="tag on">${tr("now")}</span>` : ""}</label>
+        <select id="auto-${k}" data-input="${k}" ${off}><option value="">${tr("Keep the active preset")}</option>${Object.entries(this._state.presets).map(([id, p]) => `<option value="${esc(id)}" ${a.presets[k] === id ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>`).join("")}`);
     el.querySelectorAll("select").forEach((s) => {
       s.onchange = () => this._setAuto(s.dataset.input ? { presets: { [s.dataset.input]: s.value || null } } : { mode: s.value });
     });
@@ -412,7 +542,7 @@ class AmbilightHuePanel extends HTMLElement {
       this._state = { ...this._state, auto: (await this._msg("set_auto", change)).auto };
     } catch (e) {
       this.shadowRoot.getElementById("auto")._html = null; // put the old choice back
-      alert(`Could not save: ${e.message || e}`);
+      alert(tr("Could not save: {error}", { error: tr(String(e.message || e)) }));
     }
     this._renderAuto();
   }
@@ -432,30 +562,30 @@ class AmbilightHuePanel extends HTMLElement {
     const row = (name, s) => (!s ? "" : `<tr><td>${name}</td><td>${s.received}/${s.sent}</td><td>${s.loss_pct}%</td><td>${f(s.min)}</td><td><b>${f(s.median)}</b></td><td>${f(s.p95)}</td><td>${f(s.max)}</td><td>${f(s.jitter)}</td></tr>`);
     const verdict = r && RATING[r.rating];
     el.innerHTML = `
-      <div class="muted">Measures how quickly the TV and the Hue bridge answer from Home Assistant. A slow or unstable connection adds delay to the lights; a wired (Ethernet) connection to the TV is the most responsive.</div>
-      <div class="row btns"><button id="nettest-run" ${busy ? "disabled" : ""}>${busy ? "Testing… (about 10 s)" : "Run test"}</button>
+      <div class="muted">${tr("Measures how quickly the TV and the Hue bridge answer from Home Assistant. A slow or unstable connection adds delay to the lights; a wired (Ethernet) connection to the TV is the most responsive.")}</div>
+      <div class="row btns"><button id="nettest-run" ${busy ? "disabled" : ""}>${busy ? tr("Testing… (about 10 s)") : tr("Run test")}</button>
         ${this._netErr ? `<span class="err">${esc(this._netErr)}</span>` : ""}</div>
       ${r ? `<div class="net">
-        <div class="verdict ${esc(r.rating)}"><b>${verdict.title}</b> ${verdict.text}${r.added_delay_ms != null ? ` Estimated delay added by the network: about <b>${Math.round(r.added_delay_ms)} ms</b>.` : ""}</div>
-        <div class="scrollx"><table><thead><tr><th></th><th>Replies</th><th>Loss</th><th>Min ms</th><th>Median ms</th><th>95% ms</th><th>Max ms</th><th>Jitter ms</th></tr></thead><tbody>
-          ${row(r.tv_ping.method === "icmp" ? "TV ping" : "TV connect time", r.tv_ping)}
-          ${row("TV Ambilight read", r.tv_read)}
-          ${row("Hue bridge", r.bridge)}
+        <div class="verdict ${esc(r.rating)}"><b>${tr(verdict.title)}</b> ${tr(verdict.text)}${r.added_delay_ms != null ? ` ${tr("Estimated delay added by the network: about {ms} ms.", { ms: `<b>${Math.round(r.added_delay_ms)}</b>` })}` : ""}</div>
+        <div class="scrollx"><table><thead><tr><th></th>${["Replies", "Loss", "Min ms", "Median ms", "95% ms", "Max ms", "Jitter ms"].map((h) => `<th>${tr(h)}</th>`).join("")}</tr></thead><tbody>
+          ${row(r.tv_ping.method === "icmp" ? tr("TV ping") : tr("TV connect time"), r.tv_ping)}
+          ${row(tr("TV Ambilight read"), r.tv_read)}
+          ${row(tr("Hue bridge"), r.bridge)}
         </tbody></table></div>
-        <div class="muted">Tested ${new Date(r.finished * 1000).toLocaleTimeString()}. "TV Ambilight read" is the request the stream makes about 25 times a second; its 95th percentile matters most for smoothness.</div>
+        <div class="muted">${tr("Tested at {time}.", { time: new Date(r.finished * 1000).toLocaleTimeString() })} ${tr("The TV Ambilight read is the request the stream makes about 25 times a second; its 95th percentile matters most for smoothness.")}</div>
       </div>` : ""}`;
     el.querySelector("#nettest-run").onclick = () => this._runNetTest();
   }
 
   async _runNetTest() {
     this._netBusy = true; this._netErr = null; this._renderNetTest();
-    try { this._net = await this._msg("connection_test"); } catch (e) { this._netErr = e.message || String(e); }
+    try { this._net = await this._msg("connection_test"); } catch (e) { this._netErr = tr(e.message || String(e)); }
     this._netBusy = false; this._renderNetTest();
   }
 
   _presetMeta(p) {
-    if (p.source === "tv_style") return `TV style · ${p.min_brightness}–${p.brightness}%`;
-    return `${p.min_brightness}–${p.brightness}%${p.extra_lights.length ? ` · +${p.extra_lights.length} non-Hue` : ""}`;
+    if (p.source === "tv_style") return `${tr("TV style")} · ${p.min_brightness}–${p.brightness}%`;
+    return `${p.min_brightness}–${p.brightness}%${p.extra_lights.length ? ` · ${tr("+{n} non-Hue", { n: p.extra_lights.length })}` : ""}`;
   }
 
   _renderPresets() {
@@ -465,7 +595,7 @@ class AmbilightHuePanel extends HTMLElement {
     this._setHtml(el, Object.entries(s.presets).map(([id, p]) => `
       <div class="chip ${id === s.active ? "active" : ""} ${id === this._editId ? "editing" : ""}" data-id="${esc(id)}">
         <button class="chip-main" data-act="activate"><span class="pname">${esc(p.name)}</span><span class="pmeta">${esc(this._presetMeta(p))}</span></button>
-        <button class="chip-edit" data-act="edit" title="Edit this preset without activating it" aria-label="Edit ${esc(p.name)}">✎</button>
+        <button class="chip-edit" data-act="edit" title="${tr("Edit this preset without activating it")}" aria-label="${esc(tr("Edit {name}", { name: p.name }))}">✎</button>
       </div>`).join(""));
     el.querySelectorAll(".chip").forEach((card) => {
       card.querySelector('[data-act="activate"]').onclick = () => this._activate(card.dataset.id);
@@ -478,22 +608,22 @@ class AmbilightHuePanel extends HTMLElement {
     const el = this.shadowRoot.getElementById("edithead");
     if (!el) return;
     const active = this._editId === this._state.active;
-    el.innerHTML = `<span>Settings · <b>${esc(this._draft.name)}</b></span>${active ? `<span class="tag on">active</span>` : `<button class="small" id="activate-edited">Activate</button>`}`;
+    el.innerHTML = `<span>${tr("Settings")} · <b>${esc(this._draft.name)}</b></span>${active ? `<span class="tag on">${tr("active")}</span>` : `<button class="small" id="activate-edited">${tr("Activate")}</button>`}`;
     const b = el.querySelector("#activate-edited");
     if (b) b.onclick = () => this._activate(this._editId);
   }
 
   _sliderHtml(t, d) {
     return `<div class="slider">
-      <div class="top"><span>${t.label}</span><output>${d[t.key]}${t.unit ? " " + t.unit : ""}</output></div>
-      <input type="range" data-k="${t.key}" min="${t.min}" max="${t.max}" step="${t.step}" value="${d[t.key]}" aria-label="${t.label}">
-      <small>${t.hint}</small></div>`;
+      <div class="top"><span>${tr(t.label)}</span><output>${d[t.key]}${t.unit ? " " + t.unit : ""}</output></div>
+      <input type="range" data-k="${t.key}" min="${t.min}" max="${t.max}" step="${t.step}" value="${d[t.key]}" aria-label="${tr(t.label)}">
+      <small>${tr(t.hint)}</small></div>`;
   }
 
   _selectHtml(id, label, options, value, hint) {
-    return `<div class="field"><label for="${id}">${label}</label>
-      <select id="${id}">${options.map((o) => `<option value="${o.value}" ${o.value === value ? "selected" : ""}>${o.label}</option>`).join("")}</select>
-      <small>${hint ?? ""}</small></div>`;
+    return `<div class="field"><label for="${id}">${tr(label)}</label>
+      <select id="${id}">${options.map((o) => `<option value="${o.value}" ${o.value === value ? "selected" : ""}>${tr(o.label)}</option>`).join("")}</select>
+      <small>${hint ? tr(hint) : ""}</small></div>`;
   }
 
   _renderEditor() {
@@ -510,7 +640,7 @@ class AmbilightHuePanel extends HTMLElement {
       ${this._selectHtml("darkc", "Ambilight on dark content", DARK_CONTENT, d.dark_content,
         "Glow kept on very dark scenes: Off turns the lights off, Low / Medium / High keep a dim glow in the scene color. Same values as the TV setting of the same name.")}
       <details class="adv" id="adv" ${this._advOpen ? "open" : ""}>
-        <summary>Advanced settings</summary>
+        <summary>${tr("Advanced settings")}</summary>
         <div class="advbody">
           ${this._selectHtml("source", "Mode", SOURCES, d.source, SOURCES.find((o) => o.value === d.source)?.hint)}
           ${this._selectHtml("zmode", "Lights follow", ZONE_MODES, d.zone_mode, ZONE_MODES.find((o) => o.value === d.zone_mode)?.hint)}
@@ -542,13 +672,13 @@ class AmbilightHuePanel extends HTMLElement {
     const el = this.shadowRoot.getElementById("lights");
     if (!el) return;
     el.innerHTML = `
-      <div class="sub first">Light positions <span class="muted">(as seen from the sofa; tap the diagram to move the selected non-Hue light)</span></div>
+      <div class="sub first">${tr("Light positions")} <span class="muted">${tr("(as seen from the sofa; tap the diagram to move the selected non-Hue light)")}</span></div>
       <svg id="diagram" viewBox="-2.84 -1.6 5.69 3.2"></svg>
       <small class="muted" id="huenames"></small>
-      <div class="row btns"><button class="ghost" id="refreshpos">Refresh Hue light positions</button></div>
-      <div class="sub">Non-Hue lights <span class="muted">(regular light commands, ~0.3–0.5 s latency)</span></div>
+      <div class="row btns"><button class="ghost" id="refreshpos">${tr("Refresh Hue light positions")}</button></div>
+      <div class="sub">${tr("Non-Hue lights")} <span class="muted">${tr("(regular light commands, ~0.3–0.5 s latency)")}</span></div>
       <div id="extras"></div>
-      <div class="row btns"><button class="ghost" id="addlight">+ Add light</button></div>
+      <div class="row btns"><button class="ghost" id="addlight">+ ${tr("Add light")}</button></div>
       <div class="savebar" id="lightsbar"></div>`;
     el.querySelector("#addlight").onclick = () => {
       const lights = this._state.lights || [];
@@ -577,15 +707,17 @@ class AmbilightHuePanel extends HTMLElement {
       const r = await this._msg("detect_rate", { entity_id: id });
       const sg = r.suggested;
       for (const row of this._extras.filter((x) => x.entity_id === id)) Object.assign(row, { update_hz: sg.update_hz, transition: sg.transition, smoothing: sg.smoothing, max_saturation: sg.max_saturation });
-      const applied = `Set: ${sg.update_hz} Hz, fade ${sg.transition} s, smoothing ${sg.smoothing === "auto" ? "Auto" : "Normal"}, max saturation Auto${r.gamut_limited ? " (80 % for this light)" : " (no limit)"}. Save to keep it.`;
+      const applied = tr("Set: {hz} Hz, fade {fade} s, smoothing {smoothing}, max saturation {saturation}. Save to keep it.", {
+        hz: sg.update_hz, fade: sg.transition, smoothing: sg.smoothing === "auto" ? tr("Auto") : tr("Normal"),
+        saturation: r.gamut_limited ? tr("Auto (80 % for this light)") : tr("Auto (no limit)") });
       const worst = r.steps[r.steps.length - 1];
       this._detect[id] = { msg: r.limit_found
-        ? `Keeps up at ${r.recommended} Hz; at ${worst.rate} Hz it fell behind (${worst.echoed_pct}% of commands confirmed, ${worst.ack_p95_ms ?? "no"} ms answer). ${applied}`
+        ? `${tr("Keeps up at {hz} Hz; at {rate} Hz it fell behind ({pct}% of commands confirmed, answer in {ms} ms).", { hz: r.recommended, rate: worst.rate, pct: worst.echoed_pct, ms: worst.ack_p95_ms ?? "—" })} ${applied}`
         : r.capped_at
-          ? `Kept up at ${r.recommended} Hz, the most tried for this kind of light (Zigbee or another mesh): Home Assistant cannot see when the mesh falls behind, and 10 Hz has been seen to. ${applied}`
-          : `Kept up at every rate tried, up to ${r.recommended} Hz. ${applied} This only measures what Home Assistant sees; if the light still flickers, lower the rate.` };
+          ? `${tr("Kept up at {hz} Hz, the most tried for this kind of light (Zigbee or another mesh): Home Assistant cannot see when the mesh falls behind, and 10 Hz has been seen to.", { hz: r.recommended })} ${applied}`
+          : `${tr("Kept up at every rate tried, up to {hz} Hz.", { hz: r.recommended })} ${applied} ${tr("This only measures what Home Assistant sees; if the light still flickers, lower the rate.")}` };
     } catch (e) {
-      this._detect[id] = { err: true, msg: e.message || String(e) };
+      this._detect[id] = { err: true, msg: tr(e.message || String(e)) };
     }
   }
 
@@ -593,9 +725,9 @@ class AmbilightHuePanel extends HTMLElement {
     const el = this.shadowRoot.getElementById("lightsbar");
     if (!el) return;
     const dirty = this._lightsDirty();
-    el.innerHTML = `<span class="${dirty ? "dirty" : "muted"}">${dirty ? "Unsaved changes" : "All changes saved"}</span>
-      <button class="ghost" id="lights-discard" ${dirty ? "" : "disabled"}>Discard</button>
-      <button id="lights-save" ${dirty ? "" : "disabled"}>Save</button>`;
+    el.innerHTML = `<span class="${dirty ? "dirty" : "muted"}">${dirty ? tr("Unsaved changes") : tr("All changes saved")}</span>
+      <button class="ghost" id="lights-discard" ${dirty ? "" : "disabled"}>${tr("Discard")}</button>
+      <button id="lights-save" ${dirty ? "" : "disabled"}>${tr("Save")}</button>`;
     el.querySelector("#lights-save").onclick = () => this._saveLights();
     el.querySelector("#lights-discard").onclick = () => this._discardLights();
   }
@@ -609,21 +741,21 @@ class AmbilightHuePanel extends HTMLElement {
     const d = this._draft;
     const presets = Object.entries(this._state.presets);
     el.innerHTML = `
-      <div class="field"><label for="pick">Preset being edited</label>
-        <select id="pick">${presets.map(([id, p]) => `<option value="${esc(id)}" ${id === this._editId ? "selected" : ""}>${esc(p.name)}${id === this._state.active ? " (active)" : ""}</option>`).join("")}</select></div>
-      <div class="field"><label for="pname">Name</label>
-        <div class="inline"><input id="pname" data-id="${esc(this._editId)}" data-saved="${esc(d.name)}" value="${esc(d.name)}" maxlength="40"><button id="rename" disabled>Save</button></div></div>
+      <div class="field"><label for="pick">${tr("Preset being edited")}</label>
+        <select id="pick">${presets.map(([id, p]) => `<option value="${esc(id)}" ${id === this._editId ? "selected" : ""}>${esc(p.name)}${id === this._state.active ? ` (${tr("active")})` : ""}</option>`).join("")}</select></div>
+      <div class="field"><label for="pname">${tr("Name")}</label>
+        <div class="inline"><input id="pname" data-id="${esc(this._editId)}" data-saved="${esc(d.name)}" value="${esc(d.name)}" maxlength="40"><button id="rename" disabled>${tr("Save")}</button></div></div>
       <div class="row btns wrapbtns">
-        <button id="new">+ New</button>
-        <button class="ghost" id="dup">Duplicate…</button>
-        <button class="ghost" id="export">Export</button>
-        <button class="danger" id="del">Delete</button>
+        <button id="new">+ ${tr("New")}</button>
+        <button class="ghost" id="dup">${tr("Duplicate…")}</button>
+        <button class="ghost" id="export">${tr("Export")}</button>
+        <button class="danger" id="del">${tr("Delete")}</button>
       </div>
-      <div class="sub">All presets</div>
+      <div class="sub">${tr("All presets")}</div>
       <div class="row btns wrapbtns">
-        <button class="ghost" id="import">Import…</button>
-        <button class="ghost" id="exportall">Export all</button>
-        <button class="ghost" id="reset">Reset to defaults</button>
+        <button class="ghost" id="import">${tr("Import…")}</button>
+        <button class="ghost" id="exportall">${tr("Export all")}</button>
+        <button class="ghost" id="reset">${tr("Reset to defaults")}</button>
         <input type="file" id="importfile" accept=".json,application/json" hidden>
       </div>`;
     const name = el.querySelector("#pname"), rename = el.querySelector("#rename");
@@ -636,10 +768,10 @@ class AmbilightHuePanel extends HTMLElement {
     el.querySelector("#dup").onclick = () => this._duplicatePreset();
     el.querySelector("#export").onclick = () => this._exportOne();
     el.querySelector("#del").onclick = async () => {
-      if (!confirm(`Delete preset "${d.name}"?`)) return;
+      if (!confirm(tr("Delete the preset {name}?", { name: d.name }))) return;
       this._cancelSave(); // a late save would bring the preset back
       try { this._apply(await this._msg("delete", { preset_id: this._editId })); }
-      catch (e) { alert(e.message || String(e)); }
+      catch (e) { alert(tr(e.message || String(e))); }
     };
     const file = el.querySelector("#importfile");
     el.querySelector("#import").onclick = () => file.click();
@@ -655,13 +787,13 @@ class AmbilightHuePanel extends HTMLElement {
     if (!el) return;
     if (d.zone_mode !== "native" || !chans.length) { el.innerHTML = ""; return; }
     d.native_zones = d.native_zones || {};
-    el.innerHTML = `<div class="sub">TV zone per Hue light</div>` + chans.map((c) => {
+    el.innerHTML = `<div class="sub">${tr("TV zone per Hue light")}</div>` + chans.map((c) => {
       const auto = defaultZone(c.x, c.z);
       const key = c.key || String(c.id);
       const cur = d.native_zones[key] ?? d.native_zones[String(c.id)];
       return `<div class="field"><label>${esc(lightName(c))} <small>${placeName(c.x, c.z)}</small></label>
-        <select data-ch="${esc(key)}" data-id="${c.id}"><option value="" ${cur === undefined ? "selected" : ""}>Auto – ${NATIVE_ZONE_NAMES[auto]}</option>
-        ${NATIVE_ZONE_NAMES.map((n, k) => `<option value="${k}" ${cur === k ? "selected" : ""}>${n}</option>`).join("")}</select></div>`;
+        <select data-ch="${esc(key)}" data-id="${c.id}"><option value="" ${cur === undefined ? "selected" : ""}>${tr("Auto")} – ${tr(NATIVE_ZONE_NAMES[auto])}</option>
+        ${NATIVE_ZONE_NAMES.map((n, k) => `<option value="${k}" ${cur === k ? "selected" : ""}>${tr(n)}</option>`).join("")}</select></div>`;
     }).join("");
     el.querySelectorAll("select[data-ch]").forEach((s) => {
       s.onchange = () => {
@@ -675,29 +807,29 @@ class AmbilightHuePanel extends HTMLElement {
   _renderExtras() {
     const el = this.shadowRoot.getElementById("extras");
     const lights = this._state.lights || [];
-    if (!this._extras.length) { el.innerHTML = `<div class="muted">None in this preset.</div>`; return; }
+    if (!this._extras.length) { el.innerHTML = `<div class="muted">${tr("None in this preset.")}</div>`; return; }
     el.innerHTML = this._extras.map((l, i) => `
       <div class="extra ${i === this._selLight ? "sel" : ""}" data-i="${i}">
         <div class="extra-top">
-          <select data-f="entity_id">${lights.some((o) => o.entity_id === l.entity_id) ? "" : `<option value="${esc(l.entity_id)}" selected>${esc(l.entity_id || "—")} (not available)</option>`}${lights.map((o) => `<option value="${esc(o.entity_id)}" ${o.entity_id === l.entity_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>
-          <button class="ghost icon" data-f="remove" aria-label="Remove this light">✕</button>
+          <select data-f="entity_id">${lights.some((o) => o.entity_id === l.entity_id) ? "" : `<option value="${esc(l.entity_id)}" selected>${esc(l.entity_id || "—")} (${tr("not available")})</option>`}${lights.map((o) => `<option value="${esc(o.entity_id)}" ${o.entity_id === l.entity_id ? "selected" : ""}>${esc(o.name)}</option>`).join("")}</select>
+          <button class="ghost icon" data-f="remove" aria-label="${tr("Remove this light")}">✕</button>
         </div>
         <div class="place">
-          <div>Position: <output>${placeName(l.x, l.z)}</output></div>
-          <label><span>Left</span><input type="range" data-f="x" aria-label="Position from left to right" min="-1.5" max="1.5" step="0.05" value="${l.x}"><span>Right</span></label>
-          <label><span>Low</span><input type="range" data-f="z" aria-label="Position from low to high" min="-1.5" max="1.5" step="0.05" value="${l.z}"><span>High</span></label>
+          <div>${tr("Position:")} <output>${placeName(l.x, l.z)}</output></div>
+          <label><span>${tr("Left")}</span><input type="range" data-f="x" aria-label="${tr("Position from left to right")}" min="-1.5" max="1.5" step="0.05" value="${l.x}"><span>${tr("Right")}</span></label>
+          <label><span>${tr("Down")}</span><input type="range" data-f="z" aria-label="${tr("Position from low to high")}" min="-1.5" max="1.5" step="0.05" value="${l.z}"><span>${tr("Up")}</span></label>
         </div>
         <div class="extra-nums">
           <label>Hz <input type="number" inputmode="decimal" data-f="update_hz" min="0.2" max="10" step="0.5" value="${l.update_hz}"></label>
-          <label>Fade s <input type="number" inputmode="decimal" data-f="transition" min="0" max="5" step="0.1" value="${l.transition}"></label>
-          <label>Smoothing <select data-f="smoothing">${SMOOTHING_LEVELS.map((o) => `<option value="${o.value}" ${(l.smoothing || "auto") === o.value ? "selected" : ""}>${o.label}</option>`).join("")}</select></label>
-          <label>Max saturation % <input type="number" inputmode="decimal" data-f="max_saturation" min="40" max="100" step="5" placeholder="Auto" value="${l.max_saturation == null ? "" : Math.round(l.max_saturation * 100)}"></label>
-          <label>Separate commands <select data-f="separate">${SEPARATE_MODES.map((o) => `<option value="${o.value}" ${(l.separate || "auto") === o.value ? "selected" : ""}>${o.label}</option>`).join("")}</select></label>
+          <label>${tr("Fade s")} <input type="number" inputmode="decimal" data-f="transition" min="0" max="5" step="0.1" value="${l.transition}"></label>
+          <label>${tr("Smoothing")} <select data-f="smoothing">${SMOOTHING_LEVELS.map((o) => `<option value="${o.value}" ${(l.smoothing || "auto") === o.value ? "selected" : ""}>${tr(o.label)}</option>`).join("")}</select></label>
+          <label>${tr("Max saturation %")} <input type="number" inputmode="decimal" data-f="max_saturation" min="40" max="100" step="5" placeholder="${tr("Auto")}" value="${l.max_saturation == null ? "" : Math.round(l.max_saturation * 100)}"></label>
+          <label>${tr("Separate commands")} <select data-f="separate">${SEPARATE_MODES.map((o) => `<option value="${o.value}" ${(l.separate || "auto") === o.value ? "selected" : ""}>${tr(o.label)}</option>`).join("")}</select></label>
         </div>
-        <small class="muted">Max saturation: Auto limits Zigbee-style (xy) lights to 80 %, whose colors would otherwise jump instead of fading; other lights are not limited. Smoothing: Slow is calmest, with more delay. Separate commands: sends color and brightness one after the other, for lights that pulse because they can only fade one of them at a time. Auto does this for IKEA lights on Zigbee; try Yes if another light pulses.</small>
+        <small class="muted">${tr("Max saturation: Auto limits Zigbee-style (xy) lights to 80 %, whose colors would otherwise jump instead of fading; other lights are not limited.")} ${tr("Smoothing: Slow is calmest, with more delay.")} ${tr("Separate commands: sends color and brightness one after the other, for lights that pulse because they can only fade one of them at a time. Auto does this for IKEA lights on Zigbee; try Yes if another light pulses.")}</small>
         <div class="detect">
-          <button class="ghost small" data-f="detect" ${this._detect[l.entity_id]?.busy || this._state.running || !l.entity_id ? "disabled" : ""}>${this._detect[l.entity_id]?.busy ? "Testing… (up to 30 s)" : "Auto-configure"}</button>
-          <small class="${this._detect[l.entity_id]?.err ? "err" : "muted"}">${esc(this._detect[l.entity_id]?.msg || (this._state.running ? "Stop the sync to test this light." : "Briefly flashes the light, measures how fast it follows and sets Hz, fade and smoothing to match."))}</small>
+          <button class="ghost small" data-f="detect" ${this._detect[l.entity_id]?.busy || this._state.running || !l.entity_id ? "disabled" : ""}>${this._detect[l.entity_id]?.busy ? tr("Testing… (up to 30 s)") : tr("Auto-configure")}</button>
+          <small class="${this._detect[l.entity_id]?.err ? "err" : "muted"}">${esc(this._detect[l.entity_id]?.msg || (this._state.running ? tr("Stop the sync to test this light.") : tr("Briefly flashes the light, measures how fast it follows and sets Hz, fade and smoothing to match.")))}</small>
         </div>
       </div>`).join("");
     el.querySelectorAll(".extra").forEach((row) => {
@@ -729,13 +861,13 @@ class AmbilightHuePanel extends HTMLElement {
     if (!svg) return;
     const chans = this._state.hue_channels || [];
     const names = this.shadowRoot.getElementById("huenames");
-    if (names) names.textContent = chans.some((c) => c.name) ? `Hue lights: ${chans.map(lightName).join(", ")}` : "";
+    if (names) names.textContent = chans.some((c) => c.name) ? tr("Hue lights: {names}", { names: chans.map(lightName).join(", ") }) : "";
     const A = 16 / 9; // TVs are wide: x in -1..1 spans the screen width, z in -1..1 its height
     svg.setAttribute("viewBox", `${-1.6 * A} -1.6 ${3.2 * A} 3.2`);
     // SVG y grows downward; Hue/our z grows upward.
     svg.innerHTML = `
       <rect x="${-A}" y="-1" width="${2 * A}" height="2" rx="0.05" class="tv"/>
-      <text x="0" y="0.05" class="tvlabel">TV</text>
+      <text x="0" y="0.05" class="tvlabel">${tr("TV")}</text>
       ${chans.map((c) => `<circle cx="${c.x * A}" cy="${-c.z}" r="0.09" class="hue"/><text x="${c.x * A}" y="${-c.z - 0.13}" class="lbl">${c.id}</text>`).join("")}
       ${this._extras.map((l, i) => `<rect x="${l.x * A - 0.09}" y="${-l.z - 0.09}" width="0.18" height="0.18" class="extra ${i === this._selLight ? "sel" : ""}"/>`).join("")}`;
     svg.onclick = (e) => {
@@ -756,6 +888,9 @@ const CSS = `
   :host { display:block; background: var(--primary-background-color); min-height:100vh; color: var(--primary-text-color); font-family: var(--paper-font-body1_-_font-family, Roboto, sans-serif); overflow-x:hidden; }
   .toolbar { display:flex; align-items:center; height:56px; padding:0 8px; background: var(--app-header-background-color, var(--primary-color)); color: var(--app-header-text-color, #fff); position:sticky; top:0; z-index:6; }
   .title { font-size:20px; margin-left:8px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .title { flex:1; }
+  #entries { margin:0 8px; min-width:0; }
+  #entries select { max-width:46vw; min-height:40px; }
   .wrap { max-width:820px; margin:0 auto; padding:10px; display:grid; gap:12px; }
   .card { min-width:0; background: var(--card-background-color); border-radius: var(--ha-card-border-radius, 12px); box-shadow: var(--ha-card-box-shadow, 0 1px 3px rgba(0,0,0,.2)); padding:14px; }
   .ctl { position:sticky; top:56px; z-index:5; padding:10px 12px; }
@@ -827,7 +962,7 @@ const CSS = `
   .place { margin-top:10px; font-size:14px; }
   .place output { font-weight:500; }
   .place label { display:flex; align-items:center; gap:8px; font-size:12px; color: var(--secondary-text-color); }
-  .place label span { width:32px; flex:none; } .place label span:last-child { text-align:right; }
+  .place label span { width:54px; flex:none; } .place label span:last-child { text-align:right; }
   .place input[type=range] { flex:1; min-width:0; height:38px; margin:0; accent-color: var(--primary-color); touch-action: pan-y; }
   .extra-nums { display:grid; grid-template-columns: repeat(2, 1fr); gap:8px; margin-top:8px; }
   .extra-nums label.wide { grid-column: 1 / -1; }

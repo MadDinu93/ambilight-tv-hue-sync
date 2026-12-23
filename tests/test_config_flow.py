@@ -82,10 +82,39 @@ async def test_unreadable_areas_keep_the_pairing(hass, devices, error):
 
 
 async def test_same_area_is_refused(hass, devices):
+    devices.areas.return_value = AREAS
     make_entry(hass)
     result = await enter_pin(hass, await to_pin(hass))
+    (choice,) = result["data_schema"].schema.values()
+    assert choice.container == {"area-1": f"Living room ({DATA['tv_host']})", "area-2": "Bedroom"}
     result = await hass.config_entries.flow.async_configure(result["flow_id"], {"entertainment_id": "area-1"})
-    assert result["type"] is FlowResultType.ABORT and result["reason"] == "already_configured"
+    assert result["errors"] == {"base": "area_in_use"}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"entertainment_id": "area-2"})
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Ambilight TV + Hue Sync: Bedroom"
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+async def test_a_linked_bridge_needs_no_button_for_another_tv(hass, devices, accepted):
+    devices.areas.side_effect = [AREAS if accepted else api.ApiError("403"), AREAS]
+    entry = make_entry(hass)
+    hass.config_entries.async_update_entry(entry, data={**entry.data, "hue_user": "saved"})
+    with patch(f"{PKG}.api.hue_register", return_value=KEY) as register:
+        result = await enter_pin(hass, await to_pin(hass))
+        assert result["step_id"] == "area"
+        assert register.called is not accepted
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"entertainment_id": "area-2"})
+    assert result["data"]["hue_user"] == ("saved" if accepted else "hueuser")
+
+
+async def test_another_tv_is_suggested_on_the_same_bridge(hass, devices):
+    make_entry(hass)
+    found = lambda *hosts: [{"host": h, "name": "", "model": "", "platform": "", "api": "", "bridge_id": "", "reason": "", "compatible": True} for h in hosts]  # noqa: E731
+    devices_found = {"tvs": found(DATA["tv_host"], "192.0.2.11"), "bridges": found("192.0.2.30", DATA["hue_host"])}
+    with patch(f"{PKG}.discovery.async_discover", AsyncMock(return_value=devices_found)):
+        result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
+    chosen = {str(k): k.default() for k in result["data_schema"].schema}
+    assert (chosen["tv_choice"], chosen["hue_choice"]) == ("192.0.2.11", DATA["hue_host"])
 
 
 async def test_reconfigure_same_bridge_at_a_new_address(hass, devices):
@@ -135,3 +164,77 @@ async def test_button_picture_is_embedded(hass, devices):
         assert result["type"] is FlowResultType.SHOW_PROGRESS
         assert result["description_placeholders"]["image"].startswith("![](data:image/svg+xml;base64,")
         hass.config_entries.flow.async_abort(result["flow_id"])
+
+
+AREAS = {"area-1": "Living room", "area-2": "Bedroom"}
+
+
+async def reconfigure(hass, entry, **changes):
+    result = await entry.start_reconfigure_flow(hass)
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"tv_host": DATA["tv_host"], "hue_host": DATA["hue_host"], "adb_source": False, **changes}
+    )
+
+
+async def test_reconfigure_switches_the_source_sensor(hass, devices):
+    entry = make_entry(hass)
+    result = await reconfigure(hass, entry, adb_source=True)
+    assert result["reason"] == "reconfigure_successful"  # one area: nothing to choose
+    assert entry.data["adb_source"] is True
+
+
+@pytest.mark.parametrize(("title", "after"), [("Ambilight TV + Hue Sync: Living room", "Ambilight TV + Hue Sync: Bedroom"), ("Den", "Den")])
+async def test_reconfigure_chooses_another_area(hass, devices, title, after):
+    devices.areas.return_value = AREAS
+    entry = make_entry(hass, title=title)
+    result = await reconfigure(hass, entry)
+    assert result["step_id"] == "reconfigure_area"
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"entertainment_id": "area-2"})
+    assert result["reason"] == "reconfigure_successful"
+    assert (entry.data["entertainment_id"], entry.unique_id, entry.title) == ("area-2", "area-2", after)
+
+
+async def test_reconfigure_offers_the_areas_when_the_old_one_is_gone(hass, devices):
+    devices.areas.return_value = {"area-2": "Bedroom"}
+    entry = make_entry(hass)
+    result = await reconfigure(hass, entry)
+    assert result["step_id"] == "reconfigure_area"
+    await hass.config_entries.flow.async_configure(result["flow_id"], {"entertainment_id": "area-2"})
+    assert entry.data["entertainment_id"] == "area-2"
+
+
+async def test_an_area_is_used_by_one_entry_only(hass, devices):
+    devices.areas.return_value = AREAS
+    entry = make_entry(hass)
+    make_entry(hass, area="area-2")
+    result = await reconfigure(hass, entry)
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"entertainment_id": "area-2"})
+    assert result["errors"] == {"base": "area_in_use"}
+    result = await hass.config_entries.flow.async_configure(result["flow_id"], {"entertainment_id": "area-1"})
+    assert result["reason"] == "reconfigure_successful" and entry.unique_id == "area-1"
+
+
+async def test_reconfigure_works_while_the_areas_cannot_be_read(hass, devices):
+    devices.areas.side_effect = api.ApiError("403")
+    entry = make_entry(hass)
+    result = await reconfigure(hass, entry, tv_host="192.0.2.11")
+    assert result["reason"] == "reconfigure_successful"
+    assert (entry.data["tv_host"], entry.data["entertainment_id"]) == ("192.0.2.11", "area-1")
+
+
+@pytest.mark.parametrize("areas", [{"area-1": "Living room", "area-3": "Attic"}, {"area-3": "Attic"}])
+async def test_linking_again_asks_for_an_area_only_if_the_old_one_is_gone(hass, devices, areas):
+    devices.areas.return_value = areas
+    entry = make_entry(hass)
+    with patch(f"{PKG}.api.hue_register", return_value={**KEY, "username": "new"}):
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": "reauth", "entry_id": entry.entry_id, "reauth_reason": "hue"}, data=dict(entry.data)
+        )
+        while result["type"] in (FlowResultType.SHOW_PROGRESS, FlowResultType.SHOW_PROGRESS_DONE):
+            await hass.async_block_till_done(wait_background_tasks=True)
+            result = await hass.config_entries.flow.async_configure(result["flow_id"])
+    if "area-1" not in areas:
+        assert result["step_id"] == "reauth_area"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {"entertainment_id": "area-3"})
+    assert result["reason"] == "reauth_successful"
+    assert entry.data["hue_user"] == "new" and entry.data["entertainment_id"] in areas

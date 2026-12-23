@@ -73,7 +73,7 @@ class AdbSource:
         while True:
             if self._is_online is not None and not self._is_online():
                 # TV off / standby: connecting would only queue "Allow USB debugging?" prompts for later.
-                await asyncio.sleep(RETRY_S)
+                await asyncio.sleep(1)  # nothing is sent; the input should be known soon after the TV is switched on
                 continue
             device = AdbDeviceTcpAsync(self.host, ADB_PORT, default_transport_timeout_s=10)
             started = time.monotonic()

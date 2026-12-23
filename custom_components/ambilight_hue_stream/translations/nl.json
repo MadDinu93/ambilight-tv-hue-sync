@@ -29,6 +29,7 @@
       },
       "area": {
         "title": "Entertainmentzone",
+        "description": "Kies de entertainmentzone met de Hue-lampen voor deze tv. Een zone met een tv achter de naam wordt al door die tv gebruikt.",
         "data": {
           "entertainment_id": "Entertainmentzone"
         }
@@ -57,16 +58,31 @@
         "description": "De Hue Bridge toont nu een ander certificaat dan het certificaat dat bij de installatie is opgeslagen. Dat is normaal na een firmware-update of reset van de bridge, maar het kan ook betekenen dat iets in je netwerk zich voordoet als de bridge. Vertrouw het nieuwe certificaat alleen als je de wijziging verwachtte.\n\nVingerafdruk van het nieuwe certificaat (SHA-256, begin): {fingerprint}"
       },
       "reconfigure": {
-        "title": "Adressen wijzigen",
-        "description": "Voer de nieuwe IP-adressen van de tv en de Hue Bridge in. Beide worden gecontroleerd voordat ze worden opgeslagen.",
+        "title": "Instellingen wijzigen",
+        "description": "De IP-adressen van de tv en de Hue Bridge, en of de sensor voor de tv-bron wordt gebruikt. Beide adressen worden gecontroleerd voordat ze worden opgeslagen. Heeft de bridge meer dan één entertainmentzone, dan kun je daarna een andere kiezen.",
         "data": {
           "tv_host": "IP-adres van de tv",
-          "hue_host": "IP-adres van de Hue Bridge"
+          "hue_host": "IP-adres van de Hue Bridge",
+          "adb_source": "Sensor voor de tv-bron via ADB (de tv vraagt één keer toestemming voor foutopsporing)"
         }
       },
       "reconfigure_cert": {
         "title": "Certificaat van de Hue Bridge",
         "description": "De Hue Bridge toont nu een ander certificaat dan het certificaat dat bij de installatie is opgeslagen. Dat is normaal na een firmware-update of reset van de bridge, maar het kan ook betekenen dat iets in je netwerk zich voordoet als de bridge. Vertrouw het nieuwe certificaat alleen als je de wijziging verwachtte.\n\nVingerafdruk van het nieuwe certificaat (SHA-256, begin): {fingerprint}"
+      },
+      "reconfigure_area": {
+        "title": "Entertainmentzone",
+        "description": "Kies de entertainmentzone waarnaar wordt gestreamd. Je presets blijven behouden. Een zone met een tv achter de naam wordt al door die tv gebruikt.",
+        "data": {
+          "entertainment_id": "Entertainmentzone"
+        }
+      },
+      "reauth_area": {
+        "title": "Entertainmentzone",
+        "description": "De tot nu toe gebruikte entertainmentzone staat niet op deze bridge. Kies een andere. Je presets blijven behouden. Een zone met een tv achter de naam wordt al door die tv gebruikt.",
+        "data": {
+          "entertainment_id": "Entertainmentzone"
+        }
       }
     },
     "progress": {
@@ -80,13 +96,14 @@
       "no_tv": "Kies een tv uit de lijst of typ het IP-adres.",
       "no_bridge": "Kies een Hue Bridge uit de lijst of typ het IP-adres.",
       "tv_not_found": "Op dit adres antwoordt geen compatibele Philips-tv. Zet de tv aan en controleer het adres.",
-      "bridge_not_found": "Op dit adres antwoordt geen compatibele Hue Bridge."
+      "bridge_not_found": "Op dit adres antwoordt geen compatibele Hue Bridge.",
+      "area_in_use": "Deze entertainmentzone wordt al door een andere vermelding gebruikt."
     },
     "abort": {
       "already_configured": "Deze entertainmentzone is al ingesteld.",
       "no_areas": "De bridge heeft geen entertainmentzones. Maak er eerst een in de Hue-app.",
       "reauth_successful": "De koppeling is vernieuwd.",
-      "reconfigure_successful": "De adressen zijn bijgewerkt."
+      "reconfigure_successful": "De instellingen zijn bijgewerkt."
     }
   },
   "options": {
@@ -170,6 +187,10 @@
       "name": "Preset activeren",
       "description": "Wisselt het preset van Ambilight TV + Hue Sync (op naam of id).",
       "fields": {
+        "config_entry_id": {
+          "name": "Tv",
+          "description": "Voor welke tv, als er meer dan één is ingesteld. Alle tv's als dit leeg blijft."
+        },
         "preset": {
           "name": "Preset",
           "description": "Naam van het preset, bijvoorbeeld Game"
@@ -178,16 +199,32 @@
     },
     "start": {
       "name": "Synchronisatie starten",
-      "description": "Begint de Ambilight-kleuren van de tv naar de Hue-lampen te sturen."
+      "description": "Begint de Ambilight-kleuren van de tv naar de Hue-lampen te sturen.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tv",
+          "description": "Voor welke tv, als er meer dan één is ingesteld. Alle tv's als dit leeg blijft."
+        }
+      }
     },
     "stop": {
       "name": "Synchronisatie stoppen",
-      "description": "Stopt het streamen en zet de lampen terug zoals ze waren."
+      "description": "Stopt het streamen en zet de lampen terug zoals ze waren.",
+      "fields": {
+        "config_entry_id": {
+          "name": "Tv",
+          "description": "Voor welke tv, als er meer dan één is ingesteld. Alle tv's als dit leeg blijft."
+        }
+      }
     },
     "set_preset_value": {
       "name": "Presetwaarde instellen",
       "description": "Wijzigt één instelling van een preset, bijvoorbeeld de maximale helderheid. De wijziging wordt opgeslagen.",
       "fields": {
+        "config_entry_id": {
+          "name": "Tv",
+          "description": "Voor welke tv, als er meer dan één is ingesteld. Alle tv's als dit leeg blijft."
+        },
         "preset": {
           "name": "Preset",
           "description": "Naam of id van het preset. Het actieve preset als dit leeg blijft."

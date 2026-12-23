@@ -9,7 +9,9 @@ globalThis.HTMLElement = class { attachShadow() { this.shadowRoot = { getElement
 globalThis.customElements = { define: (_, cls) => { Panel = cls; } };
 globalThis.alert = (m) => alerts.push(m);
 globalThis.confirm = () => true;
-(0, eval)(fs.readFileSync(new URL("../custom_components/ambilight_hue_stream/frontend/panel.js", import.meta.url), "utf8"));
+const FRONTEND = new URL("../custom_components/ambilight_hue_stream/frontend/", import.meta.url);
+const source = fs.readFileSync(new URL("panel.js", FRONTEND), "utf8");
+(0, eval)(source);
 
 const preset = (name, more = {}) => ({ name, brightness: 50, gain: 2, extra_lights: [], ...more });
 const state = (presets = { a: preset("A"), b: preset("B") }, more = {}) => ({ running: true, active: "a", presets, ...more });
@@ -148,4 +150,122 @@ test("automatic start is saved from the panel, and a refusal puts the old choice
   await selects[1].onchange();
   assert.match(alerts.at(-1), /Unauthorized/);
   assert.match(box.innerHTML, /value="tv_on" selected/);
+});
+
+// Every text the panel can show: what tr() is called with, and the constants that are translated when they are drawn.
+function shownTexts() {
+  const text = String.raw`"((?:[^"\\\\]|\\\\.)*)"`.replaceAll("\\\\", "\\");
+  const out = new Set();
+  const add = (pattern) => { for (const m of source.matchAll(new RegExp(pattern, "g"))) m.slice(1).filter(Boolean).forEach((x) => out.add(JSON.parse(`"${x}"`))); };
+  add(String.raw`(?:\btr\(|label: |hint: |short: |title: |text: )` + text);
+  add(String.raw`_selectHtml\("\w+", ` + text + String.raw`(?:, DARK_CONTENT, d\.dark_content,\s*` + text + ")?");
+  for (const m of source.matchAll(/const (?:PLACES_[XZ]|NATIVE_ZONE_NAMES) = (\[.*?\]);|\$\{(\["Replies".*?\])\.map/g)) JSON.parse(m[1] ?? m[2]).forEach((x) => out.add(x));
+  for (const m of source.match(/const TV_INPUTS = \{(.*?)\};/)[1].matchAll(/"([^"]*)"/g)) out.add(m[1]);
+  return [...out];
+}
+
+test("every text is translated, with the same placeholders", () => {
+  const shown = shownTexts();
+  assert.ok(shown.length > 200);
+  const names = (s) => (s.match(/\{\w+\}/g) ?? []).sort();
+  const files = fs.readdirSync(new URL("lang/", FRONTEND));
+  assert.deepEqual(files.map((f) => f.slice(0, 2)), JSON.parse(source.match(/const LANGUAGES = (.*);/)[1]));
+  for (const file of files) {
+    const texts = JSON.parse(fs.readFileSync(new URL(`lang/${file}`, FRONTEND), "utf8"));
+    assert.deepEqual(shown.filter((s) => !texts[s]), [], file);
+    for (const [en, other] of Object.entries(texts)) {
+      assert.deepEqual(names(other), names(en), `${file}: ${en}`);
+      assert.doesNotMatch(other, /["<>]/, `${file}: ${en}`); // they are put into HTML and attributes
+    }
+  }
+});
+
+test("the panel speaks the user's language, and English when that is not there", async () => {
+  const asked = [];
+  globalThis.fetch = async (url) => {
+    asked.push(url);
+    return { ok: true, json: async () => JSON.parse(fs.readFileSync(new URL(url.split("_static/")[1], FRONTEND), "utf8")) };
+  };
+  const el = { ...{ querySelector: () => ({}) } };
+  const p = open();
+  p.shadowRoot = { getElementById: (id) => (id === "status" ? el : null), querySelector: () => null };
+  const drawn = async (language) => {
+    p._hass = { language };
+    await p._setLanguage();
+    p._renderStatus();
+    return el.innerHTML;
+  };
+  p._state = state(undefined, { running: false, error: "TV stopped answering" });
+  assert.match(await drawn("ro"), /▶ Pornește.*Oprită: televizorul nu mai răspunde/s);
+  assert.match(await drawn("de-CH"), /▶ Starten/);
+  assert.match(await drawn("pl"), /▶ Start<.*Stopped: TV stopped answering/s);
+  assert.deepEqual(asked, ["/ambilight_hue_stream_static/lang/ro.json", "/ambilight_hue_stream_static/lang/de.json"]);
+});
+
+test("another TV can be chosen, and is remembered", async () => {
+  const store = {};
+  globalThis.localStorage = { getItem: (k) => store[k] ?? null, setItem: (k, v) => { store[k] = v; } };
+  const entries = [{ entry_id: "one", title: "Ambilight TV + Hue Sync: Living room" }, { entry_id: "two", title: "Den" }];
+  const connect = (gone = []) => {
+    const p = open();
+    delete p._msg;
+    p.asked = [];
+    p.left = 0;
+    p._hass = { connection: {
+      sendMessagePromise: async (m) => {
+        p.asked.push([m.type.split("/")[1], m.entry_id]);
+        if (gone.includes(m.entry_id)) throw { code: "not_found", message: "gone" };
+        if (m.type.endsWith("/pairs")) throw { code: "unauthorized", message: "Unauthorized" };
+        return state(undefined, { entry_id: m.entry_id ?? "one", entries });
+      },
+      subscribeMessage: async (_, m) => { p.asked.push(["subscribe", m.entry_id]); return () => { p.left += 1; }; },
+    } };
+    return p;
+  };
+  const p = connect();
+  await p._init();
+  assert.deepEqual(p.asked, [["get", undefined], ["subscribe", "one"], ["pairs", "one"]]);
+  const select = {}, box = { querySelector: () => select };
+  p.shadowRoot = { getElementById: (id) => (id === "entries" ? box : null), querySelector: () => null };
+  p._renderEntries();
+  assert.match(box.innerHTML, /value="one" selected>Living room<.*value="two" >Den</);
+  await select.onchange({ target: { value: "two" } });
+  assert.equal(p.left, 1);
+  assert.deepEqual(p.asked.slice(3), [["get", "two"], ["subscribe", "two"], ["pairs", "two"]]);
+  await p._msg("run");
+  assert.deepEqual(p.asked.at(-1), ["run", "two"]);
+
+  const later = connect();
+  await later._init();
+  assert.equal(later._entryId, "two");
+  const removed = connect(["two"]);
+  await removed._init();
+  assert.equal(removed._entryId, "one");
+});
+
+test("the panel shows which TV drives which area, and swaps them after asking", async () => {
+  const areas = [{ id: "a1", name: "Living" }, { id: "a2", name: "<Bed>" }];
+  const pairs = [{ entry_id: "one", tv: "Philips", host: "h1", area: "a1", areas }, { entry_id: "two", tv: "Philips", host: "h2", area: "a2", areas }];
+  const p = open({ pairs: { pairs }, set_area: { pairs, entries: [] } });
+  const select = { dataset: { entry: "one" }, value: "a2" };
+  const add = {};
+  const box = { querySelectorAll: () => [select], querySelector: () => add }, fold = {}, now = {};
+  p.shadowRoot = { getElementById: (id) => ({ pairs: box, "pairs-fold": fold, "pairs-now": now })[id] ?? null };
+  await p._loadPairs();
+  assert.equal(fold.hidden, false);
+  assert.equal(now.textContent, "· Philips (h1) → Living · Philips (h2) → <Bed>");
+  assert.match(box.innerHTML, /&lt;Bed&gt; \(used by Philips \(h2\)\)/);
+  globalThis.confirm = () => false;
+  p.sent.length = 0;
+  await select.onchange();
+  assert.deepEqual(p.sent, []);
+  globalThis.confirm = () => true;
+  await select.onchange();
+  assert.deepEqual(p.sent, [["set_area", { entry_id: "one", area: "a2", swap: true }]]);
+
+  const went = [];
+  globalThis.history = { pushState: (...a) => went.push(a[2]) };
+  globalThis.window = { dispatchEvent: (e) => went.push(e.type) };
+  await add.onclick();
+  assert.deepEqual(went, ["/config/integrations/dashboard/add?domain=ambilight_hue_stream", "location-changed"]);
 });
