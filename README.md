@@ -292,6 +292,10 @@ The tests run in a real Home Assistant core with a fake TV and bridge, so no dev
 
 The panel's texts are in English in `frontend/panel.js`; `frontend/lang/<language>.json` maps each of them to another language. A test checks that none is missing.
 
+## Thanks
+
+- [@TjoekHK](https://github.com/TjoekHK): found and fixed the Hue Bridge Pro detection ([#1](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/1))
+
 ## License
 
 GNU General Public License v3.0, see [LICENSE](LICENSE).
