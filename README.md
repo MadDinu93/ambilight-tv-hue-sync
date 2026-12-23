@@ -195,6 +195,17 @@ Changing presets (and importing them) needs an administrator; starting, stopping
 
 ### Live colors for custom cards
 
+<img src="https://raw.githubusercontent.com/MadDinu93/ambilight-tv-hue-sync/main/docs/images/live-colors.webp" width="760" alt="Animation: a 3D living room where the glow behind the TV and three lamps change color together, with the RGB values next to each lamp">
+
+*Illustration of what a custom card can show with the live colors: the TV's glow and the color of each lamp. The card is not part of the integration.*
+
+The integration gives dashboards the colors in two ways:
+
+| | What you get | How often | Good for |
+|---|---|---|---|
+| **TV color** sensor | the average color of the TV: `#rrggbb`, and the `rgb_color` attribute | at most every 10 seconds | normal cards and automations |
+| `ambilight_hue_stream/colors` WebSocket command | the color of each Hue light, and the colors along the edges of the TV | up to 5 times per second | your own custom cards |
+
 While the stream runs, Home Assistant keeps showing the colors the Hue lights had before it. If you write your own dashboard card, it can subscribe to the real ones:
 
 ```js
@@ -217,7 +228,7 @@ A message arrives at once, and then at most 5 times per second, only when someth
 - `lights`: the name of each Hue light in the Hue app and its RGB from 0 to 1, with the brightness applied. Empty while the stream is stopped.
 - `tv`: the RGB values from 0 to 255 that the TV measures along each side, or `null` while the TV does not answer. They are also sent without the stream, but change only about once per second then.
 
-With more than one TV, add `entry_id`. The *TV color* sensor is not meant for this: it changes at most every 10 seconds, to keep the database small.
+With more than one TV, add `entry_id`. The *TV color* sensor changes less often to keep the database small.
 
 ### Optional: automatic start and stop, a preset per input
 
