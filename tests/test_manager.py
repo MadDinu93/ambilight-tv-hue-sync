@@ -373,6 +373,19 @@ async def test_automatic_start_is_set_from_the_panel(hass, integration):
         assert connection.send_error.called and entry.options == {"auto_mode": "tv_on"}
 
 
+async def test_the_style_of_the_tv_and_native_are_listed_first(hass, integration, hass_storage):
+    entry = make_entry(hass)
+    saved = {pid: {"name": pid} for pid in ("native", "movie", "mine", "game", "tv_style")}
+    hass_storage[f"ambilight_hue_stream.{entry.entry_id}"] = {
+        "version": 1, "key": "x", "data": {"active": "mine", "defaults_version": 3, "presets": saved},
+    }
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    assert list(mgr.presets) == ["tv_style", "native", "movie", "mine", "game"] and mgr.active == "mine"
+    mgr.reset_defaults()
+    assert list(mgr.presets)[:3] == ["tv_style", "native", "movie"]
+
+
 # ---------------------------------------------------------------- the TV's input
 @pytest.fixture
 def quick_inputs():
@@ -620,3 +633,26 @@ async def test_a_tv_that_answers_black_in_standby_and_hides_its_power_state(hass
     assert not any(online[:6])  # black from the start: not switched on
     assert all(online[7:180])  # a black scene of almost three minutes
     assert not mgr.tv_online and mgr.tv_color is None
+
+
+async def test_a_tv_that_was_switched_off_is_no_error(hass, integration):
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    s = mgr.streamer
+    for off_first in (True, False):  # noticed before or after the sync gave up
+        mgr._tv_switched(True)
+        if off_first:
+            mgr._tv_switched(False)
+        s.error = "TV stopped answering"
+        mgr._on_streamer_change()
+        assert mgr.status()["tv_off"] is off_first
+        if not off_first:
+            assert mgr.status()["error"] == "TV stopped answering"
+            mgr._tv_switched(False)
+        assert mgr.status()["error"] is None and mgr.status()["tv_off"]
+        mgr._tv_switched(True)
+        assert mgr.status()["error"] is None and not mgr.status()["tv_off"]
+    s.error = "another problem"
+    mgr._tv_switched(False)
+    assert mgr.status()["error"] == "another problem" and not mgr.status()["tv_off"]

@@ -109,8 +109,7 @@
  "TV Ambilight read": "Citire Ambilight TV",
  "Hue bridge": "Bridge Hue",
  "Tested at {time}.": "Testat la {time}.",
- "The TV Ambilight read is the request the stream makes about 25 times a second; its 95th percentile matters most for smoothness.": "Citirea Ambilight TV este cererea pe care sincronizarea o face de circa 25 de ori pe secundă; percentila ei 95 contează cel mai mult pentru fluiditate.",
- "TV style": "Stil TV",
+ "The TV Ambilight read is the request the stream makes 25 to 40 times a second; its 95th percentile matters most for smoothness.": "Citirea Ambilight TV este cererea pe care sincronizarea o face de 25 până la 40 de ori pe secundă; percentila ei 95 contează cel mai mult pentru fluiditate.",
  "+{n} non-Hue": "+{n} non-Hue",
  "Edit this preset without activating it": "Editează acest preset fără să îl activezi",
  "Edit {name}": "Editează {name}",
@@ -212,6 +211,7 @@
  "the Hue bridge no longer accepts this integration, it has to be linked again": "bridge-ul Hue nu mai acceptă această integrare, trebuie conectat din nou",
  "the Hue bridge shows a different certificate than the one saved at setup": "bridge-ul Hue arată alt certificat decât cel salvat la configurare",
  "TV stopped answering": "televizorul nu mai răspunde",
+ "the TV is off or cannot be reached": "televizorul este oprit sau nu poate fi găsit în rețea",
  "Stop the sync first: the test changes the light's brightness and color": "Oprește întâi sincronizarea: testul schimbă luminozitatea și culoarea luminii",
  "This light is already being tested": "Această lumină este deja testată",
  "The lights are busy, try again in a moment": "Luminile sunt ocupate, încearcă din nou imediat",
@@ -255,5 +255,14 @@
  "The TV asks “Allow USB debugging?”. Accept it there and tick “Always allow”, so that the TV's input is known. The question goes away when the input is changed.": "Televizorul întreabă „Permiteți depanarea USB?”. Acceptă acolo și bifează „Permiteți întotdeauna”, ca să se cunoască intrarea televizorului. Întrebarea dispare când schimbi intrarea.",
  "The TV source sensor (ADB) was not allowed on the TV, so its input is not known. Let the TV ask again, or switch the sensor off with Reconfigure.": "Senzorul pentru sursa TV (ADB) nu a fost permis pe televizor, deci intrarea lui nu se cunoaște. Pune televizorul să întrebe din nou sau oprește senzorul cu Reconfigurare.",
  "Ask again on the TV": "Întreabă din nou pe televizor",
- "It comes from this integration if the TV shows this fingerprint: {key}": "Vine de la această integrare dacă televizorul arată amprenta: {key}"
+ "It comes from this integration if the TV shows this fingerprint: {key}": "Vine de la această integrare dacă televizorul arată amprenta: {key}",
+ "Follows the TV": "Urmează televizorul",
+ "The lights follow the style chosen in the TV's own Ambilight menu: its colors, speed and brightness. Change the style on the TV, not here. The other presets keep the look set here, whatever style the TV uses.": "Luminile urmează stilul ales în meniul Ambilight al televizorului: culorile, viteza și luminozitatea lui. Stilul se schimbă de pe televizor, nu de aici. Celelalte preseturi păstrează aspectul setat aici, indiferent de stilul televizorului.",
+ "On the TV now: {style}": "Acum pe televizor: {style}",
+ "Imitates the TV's own Ambilight+Hue: the same zones and the same kind of transitions.": "Imită Ambilight+Hue al televizorului: aceleași zone și același fel de tranziții.",
+ "Calm changes, for films.": "Schimbări calme, pentru filme.",
+ "Stronger colors and quicker changes, for action films.": "Culori mai puternice și schimbări mai rapide, pentru filme de acțiune.",
+ "Quick reactions, for games.": "Reacții rapide, pentru jocuri.",
+ "The quickest reactions and the strongest colors.": "Cele mai rapide reacții și cele mai puternice culori.",
+ "Slow, soft and dimmed, for the background.": "Lent, blând și cu lumină redusă, pentru fundal."
 }

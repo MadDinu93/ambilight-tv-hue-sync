@@ -7,6 +7,9 @@ It reads the TV's own Ambilight measurement (the colours Ambilight sees at the s
 Hue lights through the Hue **Entertainment API** (DTLS streaming), instead of sending one REST command per light.
 That removes the ~1 s lag of REST-based setups, which are limited by the bridge to roughly 10 commands per second.
 
+**Other lights can join in next to the Hue lights:** any light in Home Assistant (Zigbee, Matter, Wi-Fi and so on) can follow the TV too,
+with its own place around the screen. They change less often than the Hue lights, and a Hue bridge is still needed.
+
 > Not affiliated with Philips, TP Vision, Signify or Home Assistant. Philips, Ambilight and Hue are trademarks of their owners.
 
 ## Features
@@ -14,7 +17,7 @@ That removes the ~1 s lag of REST-based setups, which are limited by the bridge 
 - Streams to a Hue Entertainment area at 50 Hz over DTLS (own pure-Python DTLS 1.2 PSK client, no extra libraries).
 - **Automatic discovery** in the setup screen: compatible Philips TVs and Hue bridges on your network are listed with their names, ready to
   pick; entering an IP address manually still works.
-- Sidebar panel with **presets** (Movie, Movie Intensive, Game, Game Intensive, Relax, Native, TV Ambilight Style) and a live editor.
+- Sidebar panel with **presets** (TV Ambilight Style, Native, Movie, Movie Intensive, Game, Game Intensive, Relax) and a live editor.
 - **Lights follow** (per preset): smooth blend around the light, nearest edge zone on its side, average of several zones on its side, average of the whole side, or the TV's own 10 Ambilight zones.
 - Tone controls: gain, curve, min/max brightness, saturation, "Ambilight on dark content" (Off / Low / Medium / High).
 - **Smoothing** with separate time constants for colour and brightness, or an experimental filter that mimics the TV's own.
@@ -102,7 +105,7 @@ Copy `custom_components/ambilight_hue_stream` into your Home Assistant `config/c
 ## Network and delay
 
 **A poor connection to the TV adds delay to the lights, and a wired (Ethernet) connection is the most responsive.**
-The stream polls the TV's Ambilight data about 25 times a second; every slow, retried or lost request shows up as lag or stutter
+The stream polls the TV's Ambilight data 25 to 40 times a second; every slow, retried or lost request shows up as lag or stutter
 in the lights. Wi-Fi, especially 2.4 GHz or a crowded network, is the usual cause. Keep Home Assistant and the Hue bridge on wired connections too.
 
 The panel has a **Connection test** that measures this from Home Assistant in about 10 seconds:
@@ -112,7 +115,7 @@ The panel has a **Connection test** that measures this from Home Assistant in ab
 | Probe | What it measures |
 |---|---|
 | TV ping | Round trip to the TV (ICMP; if the system does not allow it, the time to open a TCP connection). |
-| TV Ambilight read | The exact request the stream makes about 25 times a second. Its **95th percentile** is what matters for smoothness. |
+| TV Ambilight read | The exact request the stream makes 25 to 40 times a second. Its **95th percentile** is what matters for smoothness. |
 | Hue bridge | Round trip to the bridge. |
 
 The verdict is based on the TV Ambilight read and packet loss:
@@ -273,7 +276,7 @@ its firmware applies either way.
 
 | | Ambilight TV + Hue Sync (this) | The TV's built-in Ambilight+Hue (assuming Entertainment streaming) | REST-based integrations | HDMI capture (HyperHDR / Hyperion) | Hue HDMI Sync Box |
 |---|---|---|---|---|---|
-| Colours come from | The TV's Ambilight measurement (about 25 reads/s) | The TV's own algorithm | The TV's Ambilight data | A capture card on the HDMI signal | The HDMI signal passing through the box |
+| Colours come from | The TV's Ambilight measurement (25 to 40 reads/s) | The TV's own algorithm | The TV's Ambilight data | A capture card on the HDMI signal | The HDMI signal passing through the box |
 | How lights are driven | Hue Entertainment (UDP), 50 Hz | Hue Entertainment; on the tested TV it falls back to one REST command per light† | One REST command per light | Hue Entertainment | Hue Entertainment |
 | Update rate | About 50 frames/s to all lights, timed to the TV's answers | Streaming: not measured. REST fallback on the tested TV: about 5 commands/s in total† | About 10 commands/s for the whole bridge | Capture and software dependent | Not measured |
 | Lag | About 10 ms network (measured), at most 40 ms sampling and 10 ms until the frame is sent (estimate), then the smoothing you pick: preset time constants range from 40 to 1200 ms. The Native preset applies the same filter as the TV (next column) | The TV's own processing: a temporal filter of about 140 ms when the light gets brighter and about 380 ms when it gets darker (decoded from the firmware, assuming a 50 Hz internal rate), plus the stream transport (not measured) | About 1 to 1.5 s with 6 lights at 3 updates/s (observed with the Ambilight Sync add-on) | Not measured; no published figure found. Includes the grabber's own latency | Not measured; launch material claims no lag, but I found no independent figure |

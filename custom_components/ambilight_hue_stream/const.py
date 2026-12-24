@@ -107,6 +107,10 @@ TV_VIDEO_STYLES = {
 TV_STYLE_DEFAULT = {"category": "video", "style": 1, **TV_VIDEO_STYLES[1], "brightness_factor": 1.0}
 
 DEFAULT_PRESETS = {
+    # Follows the TV's own Ambilight style (Follow video / audio / color...); only min/max brightness apply.
+    "tv_style": {"name": "TV Ambilight Style", "source": "tv_style", "dark_content": "off", "brightness": 100,
+                 "saturation": 1.0, "smoothing_color": 100, "smoothing_brightness": 220, "spread": 0.7,
+                 "gain": 1.0, "curve": 1.0, "min_brightness": 0, "extra_lights": []},
     # Mimics the TV's own Ambilight+Hue: its 10 edge zones, ~2.35x brightness gain, its gamma (which already deepens colours) and
     # (optionally, native_delay) its slow Hue transitions, as measured on one TV firmware. Off by default:
     # at 100 % the lights trail the picture by up to about 2 s, which looks like a fault.
@@ -128,11 +132,8 @@ DEFAULT_PRESETS = {
     "relax": {"name": "Relax", "source": "video", "dark_content": "medium", "brightness": 45, "saturation": 0.9,
               "smoothing_color": 800, "smoothing_brightness": 1200, "spread": 1.5, "gain": 1.6, "curve": 0.8,
               "min_brightness": 5, "extra_lights": []},
-    # Follows the TV's own Ambilight style (Follow video / audio / color...); only min/max brightness apply.
-    "tv_style": {"name": "TV Ambilight Style", "source": "tv_style", "dark_content": "off", "brightness": 100,
-                 "saturation": 1.0, "smoothing_color": 100, "smoothing_brightness": 220, "spread": 0.7,
-                 "gain": 1.0, "curve": 1.0, "min_brightness": 0, "extra_lights": []},
 }
+FIRST_PRESETS = ("tv_style", "native")  # at the top of the list, also for presets saved in another order
 DEFAULTS_VERSION = 3  # bump when a new default preset is added, so existing installs get it once
 DEFAULT_ACTIVE = "game"
 

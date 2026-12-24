@@ -27,6 +27,17 @@ NO_COLORS_S = 120  # after this long without a single color the panel says so
 READ_GAP_S = 30  # a pause this long means the TV was off, so its zeros are counted from the start again
 
 FAST_S = 0.03  # pause between two reads: about 25 a second
+# A Google TV of 2024 was measured to have about 48 new colors a second, and to answer as quickly as ever when read twice as
+# often as that. So a TV that answers quickly is read about 40 times a second, after a while in which it proves to cope.
+FASTEST_S, FASTEST_PERIOD_S = 0.012, 0.022  # the pause then, and at least this from the start of one read to the next
+QUICK_MS, SLOW_MS = 30, 100  # an answer within the first allows it; one slower than the second speaks against it
+PROOF = 100  # quick answers in a row (nearly) for every step from FAST_S to FASTEST_S
+STEP_S = 0.003
+SLOW_ANSWERS = 4  # so many slow answers close together, and it is read as before for a while
+# Slow answers may only come from a change of the input, so reading faster is tried again after this many quick answers
+# (about 5 minutes). Each time that goes wrong the wait doubles, up to the second number (over an hour). A long time
+# (the third, about 10 minutes) of reading faster without trouble makes it short again.
+REST, REST_MAX, WENT_WELL = 7500, 120000, 24000
 # Titan OS TVs have been reported to refuse everything (until they are unplugged) after too many requests, and to have
 # new colors only every 0.1 s. One has been read about 7 times a second for days, so they are not asked much faster.
 CAREFUL_S, CAREFUL_MIN_S = 0.25, 0.1  # from the start of one read to the next: at first, and at best
@@ -50,18 +61,43 @@ def unauthorized(response: requests.Response) -> bool:
 
 
 class Pace:
-    """The pause between two reads. The same all the time for a Google TV; others start slowly and get faster."""
+    """The pause between two reads. A Google TV that answers quickly is read more often after a while; others start slowly."""
 
     def __init__(self, careful: bool) -> None:
         self.careful = careful
         self.wait = CAREFUL_S if careful else FAST_S
         self.period = CAREFUL_S
         self._floor = CAREFUL_MIN_S
+        self._pause = FAST_S
+        self._quick = 0  # quick answers since the last step
+        self._slow = 0.0  # slow answers (an error counts double), each forgotten after 200 others
+        self._rest = 0  # reading faster did not go well: quick answers to wait for before it is tried again
+        self._next_rest = REST
+        self._well = 0  # quick answers while reading as fast as it gets
 
     def answered(self, took_ms: float) -> None:
         if not self.careful:
             # Older Android TVs are reported to get slow when they are asked too much: one that already is gets a break.
-            self.wait = FAST_S if took_ms < 150 else took_ms / 2000
+            if took_ms > SLOW_MS:
+                self._doubt()
+            else:
+                self._slow = max(0.0, self._slow - 0.005)
+                if took_ms <= QUICK_MS and self._rest:
+                    self._rest -= 1
+                elif took_ms <= QUICK_MS:
+                    self._quick += 1
+                    if self._pause <= FASTEST_S:
+                        self._well += 1
+                        if self._well >= WENT_WELL:
+                            self._next_rest = REST
+                    if self._quick >= PROOF:
+                        self._quick, self._pause = 0, max(FASTEST_S, self._pause - STEP_S)
+            if took_ms >= 150:
+                self.wait = took_ms / 2000
+            elif took_ms > QUICK_MS:
+                self.wait = FAST_S
+            else:
+                self.wait = max(self._pause, min(FAST_S, FASTEST_PERIOD_S - took_ms / 1000))
             return
         if took_ms > 300:
             self.period = min(1.0, self.period * 1.5)
@@ -69,7 +105,17 @@ class Pace:
             self.period = max(self._floor, self.period * 0.9)
         self.wait = max(FAST_S, self.period - took_ms / 1000)
 
+    def _doubt(self, weight: int = 1) -> None:
+        self._quick = self._well = 0
+        self._slow += weight
+        if self._slow >= SLOW_ANSWERS and self._pause < FAST_S:
+            self._pause, self._rest, self._slow = FAST_S, self._next_rest, 0.0
+            self._next_rest = min(REST_MAX, self._next_rest * 2)
+
     def failed(self) -> None:
+        if not self.careful:
+            self._doubt(2)
+            self._pause = FAST_S  # and proves itself again, unless this happens too often
         if self.careful:  # and do not get quite as fast again as when it went wrong
             self._floor = min(CAREFUL_S, max(self._floor, self.period * 1.5))
             self.period = self.wait = 0.5

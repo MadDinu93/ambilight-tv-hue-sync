@@ -109,8 +109,7 @@
  "TV Ambilight read": "Ambilight-uitlezing tv",
  "Hue bridge": "Hue Bridge",
  "Tested at {time}.": "Getest om {time}.",
- "The TV Ambilight read is the request the stream makes about 25 times a second; its 95th percentile matters most for smoothness.": "De Ambilight-uitlezing is het verzoek dat de synchronisatie ongeveer 25 keer per seconde doet; het 95e percentiel is het belangrijkst voor een vloeiend beeld.",
- "TV style": "Tv-stijl",
+ "The TV Ambilight read is the request the stream makes 25 to 40 times a second; its 95th percentile matters most for smoothness.": "De Ambilight-uitlezing is het verzoek dat de synchronisatie 25 tot 40 keer per seconde doet; het 95e percentiel is het belangrijkst voor een vloeiend beeld.",
  "+{n} non-Hue": "+{n} niet-Hue",
  "Edit this preset without activating it": "Dit preset bewerken zonder het te activeren",
  "Edit {name}": "{name} bewerken",
@@ -212,6 +211,7 @@
  "the Hue bridge no longer accepts this integration, it has to be linked again": "de Hue Bridge accepteert deze integratie niet meer, hij moet opnieuw worden gekoppeld",
  "the Hue bridge shows a different certificate than the one saved at setup": "de Hue Bridge toont een ander certificaat dan bij de installatie is opgeslagen",
  "TV stopped answering": "de tv antwoordt niet meer",
+ "the TV is off or cannot be reached": "de tv staat uit of is niet bereikbaar",
  "Stop the sync first: the test changes the light's brightness and color": "Stop eerst de synchronisatie: de test verandert de helderheid en kleur van de lamp",
  "This light is already being tested": "Deze lamp wordt al getest",
  "The lights are busy, try again in a moment": "De lampen zijn bezig, probeer het zo opnieuw",
@@ -255,5 +255,14 @@
  "The TV asks “Allow USB debugging?”. Accept it there and tick “Always allow”, so that the TV's input is known. The question goes away when the input is changed.": "De tv vraagt ‘USB-foutopsporing toestaan?’. Accepteer dit daar en vink ‘Altijd toestaan’ aan, zodat de ingang van de tv bekend is. De vraag verdwijnt als je van ingang wisselt.",
  "The TV source sensor (ADB) was not allowed on the TV, so its input is not known. Let the TV ask again, or switch the sensor off with Reconfigure.": "De sensor voor de tv-bron (ADB) is op de tv niet toegestaan, dus de ingang is niet bekend. Laat de tv het opnieuw vragen of zet de sensor uit met Opnieuw configureren.",
  "Ask again on the TV": "Opnieuw vragen op de tv",
- "It comes from this integration if the TV shows this fingerprint: {key}": "De vraag komt van deze integratie als de tv deze vingerafdruk toont: {key}"
+ "It comes from this integration if the TV shows this fingerprint: {key}": "De vraag komt van deze integratie als de tv deze vingerafdruk toont: {key}",
+ "Follows the TV": "Volgt de tv",
+ "The lights follow the style chosen in the TV's own Ambilight menu: its colors, speed and brightness. Change the style on the TV, not here. The other presets keep the look set here, whatever style the TV uses.": "De lampen volgen de stijl die in het Ambilight-menu van de tv is gekozen: de kleuren, snelheid en helderheid ervan. Wijzig de stijl op de tv, niet hier. De andere presets houden het uiterlijk dat hier is ingesteld, welke stijl de tv ook gebruikt.",
+ "On the TV now: {style}": "Nu op de tv: {style}",
+ "Imitates the TV's own Ambilight+Hue: the same zones and the same kind of transitions.": "Bootst Ambilight+Hue van de tv zelf na: dezelfde zones en hetzelfde soort overgangen.",
+ "Calm changes, for films.": "Rustige overgangen, voor films.",
+ "Stronger colors and quicker changes, for action films.": "Sterkere kleuren en snellere overgangen, voor actiefilms.",
+ "Quick reactions, for games.": "Snelle reacties, voor games.",
+ "The quickest reactions and the strongest colors.": "De snelste reacties en de sterkste kleuren.",
+ "Slow, soft and dimmed, for the background.": "Langzaam, zacht en gedimd, voor op de achtergrond."
 }

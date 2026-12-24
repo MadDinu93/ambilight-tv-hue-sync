@@ -28,8 +28,9 @@ from .const import (
     DEFAULT_ACTIVE,
     DEFAULT_PRESETS,
     DEFAULTS_VERSION,
-    DOMAIN,
     FINE_PLATFORMS,
+    FIRST_PRESETS,
+    DOMAIN,
     EXTRA_FINE_STEPS,
     EXTRA_LIGHT_DEFAULTS,
     EXTRA_LIGHT_MAX_HZ,
@@ -71,7 +72,7 @@ from .const import (
 _ADDED_IN = {"tv_style": 2, "native": 3}
 from . import discovery, hue_http, nettest, ratetest, report
 from .hue_http import HueAuthError
-from .streamer import RESTORE_FADE_S, Streamer
+from .streamer import RESTORE_FADE_S, TV_SILENT, Streamer
 from .tv import TvAuthError
 from .zones import SIDES
 
@@ -347,6 +348,7 @@ class Manager:
         self.tv_color: tuple[int, int, int] | None = None
         self._tv_layer: dict | None = None  # the TV ring read last while not streaming
         self.tv_online = False  # the TV answers (and is not in standby)
+        self.tv_off = False  # the sync ended because the TV was switched off (or cannot be reached), and it still is
         self._tv_misses = 0
         self._input: str | None = None  # the SOURCE_KEYS entry the TV settled on, see on_tv_source
         self._input_timer: asyncio.TimerHandle | None = None
@@ -373,8 +375,7 @@ class Manager:
             clean = _clean_preset(p, pid)
             clean["name"] = unique_name(clean["name"], [x["name"] for x in self.presets.values()])
             self.presets[pid] = clean
-        if "native" in self.presets:  # Native is listed first (also for stores saved before that)
-            self.presets = {"native": self.presets["native"], **{k: v for k, v in self.presets.items() if k != "native"}}
+        self.presets = {k: self.presets[k] for k in (*(p for p in FIRST_PRESETS if p in self.presets), *self.presets)}
         if seen < DEFAULTS_VERSION or any("dark_mode" in p for p in presets.values()):
             self._save()  # persists newly added defaults and the dark_mode -> dark_content migration
         for candidate in (data.get("active"), DEFAULT_ACTIVE, next(iter(self.presets))):
@@ -420,9 +421,19 @@ class Manager:
                 self._start_extra()
             else:
                 self.hass.async_create_task(self._stop_extra())
-        if not running:
+        if running:
+            self.tv_off = False
+        else:
             self._plan_auto_retry()
+            self._explain_silence()
         self.notify()
+
+    @callback
+    def _explain_silence(self) -> None:
+        """A TV that was switched off is no error, and neither is worth telling once the TV is back."""
+        s = self.streamer
+        if not s.running and s.error == TV_SILENT and not self.tv_online:
+            s.error, self.tv_off = None, True
 
     def status(self) -> dict:
         s = self.streamer
@@ -430,6 +441,7 @@ class Manager:
             "running": s.running,
             "reconnecting": s.reconnecting,
             "tv_online": self.tv_online,
+            "tv_off": self.tv_off,
             "error": s.error,
             "stats": s.stats,
             "tv_source": self.adb.source if self.adb else None,
@@ -580,6 +592,10 @@ class Manager:
     def _tv_switched(self, online: bool) -> None:
         """The TV was switched on or off (standby)."""
         self.tv_online = online
+        if online:
+            self.tv_off = False
+        else:
+            self._explain_silence()
         self._cancel_input_timer()
         self._input = None  # it may come back on another input
         if online and self.adb:

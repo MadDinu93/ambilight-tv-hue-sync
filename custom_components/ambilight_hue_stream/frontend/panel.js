@@ -27,6 +27,15 @@ const TUNABLES = [
 // Tunables that still apply when a preset follows the TV's own Ambilight style.
 const TV_STYLE_KEYS = ["brightness", "min_brightness", "native_delay"];
 
+// What the presets that come with the integration are for. Not shown once such a preset has another name.
+const ABOUT = {
+  native: ["Native", "Imitates the TV's own Ambilight+Hue: the same zones and the same kind of transitions."],
+  movie: ["Movie", "Calm changes, for films."],
+  movie_intensive: ["Movie Intensive", "Stronger colors and quicker changes, for action films."],
+  game: ["Game", "Quick reactions, for games."],
+  game_intensive: ["Game Intensive", "The quickest reactions and the strongest colors."],
+  relax: ["Relax", "Slow, soft and dimmed, for the background."],
+};
 const SOURCES = [
   { value: "video", label: "Custom (from video)", hint: "Colors come from the screen edges and are shaped by the sliders below." },
   { value: "tv_style", label: "TV Ambilight Style", hint: "Follows the Ambilight style chosen on the TV (Standard, Cinema, Sports, Game), its Ambilight brightness and saturation, and turns off when the TV's Ambilight is off. Only min/max brightness and an optional delay are set here. Music (audio) styles fall back to Standard; a fixed color shows as warm white." },
@@ -513,11 +522,9 @@ class AmbilightHuePanel extends HTMLElement {
     const el = this.shadowRoot.getElementById("status");
     if (!el) return;
     const s = this._state;
-    const st = s.stats || {};
-    const text = s.running ? (s.reconnecting ? tr("Reconnecting to the Hue bridge…") : tr("Streaming")) : s.error ? tr("Stopped: {error}", { error: tr(s.error) }) : tr("Stopped");
-    const tvAmb = s.tv_style
-      ? s.tv_style.category === "off" ? tr("TV Ambilight off") : s.tv_style.category === "video" ? `${tr("Follow video")} · ${s.tv_style.name}` : s.tv_style.category === "audio" ? tr("Music (shown as Standard)") : tr("Fixed color (shown as warm white)")
-      : "";
+    const st = (s.running && s.stats) || {}; // when stopped they are from the last time
+    const text = s.running ? (s.reconnecting ? tr("Reconnecting to the Hue bridge…") : tr("Streaming")) : s.error ? tr("Stopped: {error}", { error: tr(s.error) }) : s.tv_off ? tr("Stopped: {error}", { error: tr("the TV is off or cannot be reached") }) : tr("Stopped");
+    const tvAmb = this._tvStyle();
     const facts = [tr("Preset: {name}", { name: s.presets[s.active]?.name ?? "—" }), s.tv_source ? tr("Source: {name}", { name: s.tv_source }) : "", tvAmb, st.tv_reads_per_s ? `${st.tv_reads_per_s}/s · ${st.tv_read_median_ms} ms` : ""].filter(Boolean);
     this._setHtml(el, `
       <div class="ctl-main">
@@ -621,7 +628,7 @@ class AmbilightHuePanel extends HTMLElement {
           ${row(tr("TV Ambilight read"), r.tv_read)}
           ${row(tr("Hue bridge"), r.bridge)}
         </tbody></table></div>
-        <div class="muted">${tr("Tested at {time}.", { time: new Date(r.finished * 1000).toLocaleTimeString() })} ${tr("The TV Ambilight read is the request the stream makes about 25 times a second; its 95th percentile matters most for smoothness.")}</div>
+        <div class="muted">${tr("Tested at {time}.", { time: new Date(r.finished * 1000).toLocaleTimeString() })} ${tr("The TV Ambilight read is the request the stream makes 25 to 40 times a second; its 95th percentile matters most for smoothness.")}</div>
       </div>` : ""}`;
     el.querySelector("#nettest-run").onclick = () => this._runNetTest();
   }
@@ -691,8 +698,26 @@ class AmbilightHuePanel extends HTMLElement {
     this._renderNetTest();
   }
 
-  _presetMeta(p) {
-    if (p.source === "tv_style") return `${tr("TV style")} · ${p.min_brightness}–${p.brightness}%`;
+  // The style chosen on the TV; only known while a preset that follows it is active.
+  _tvStyle() {
+    const t = this._state.tv_style;
+    if (!t) return "";
+    if (t.category === "off") return tr("TV Ambilight off");
+    if (t.category === "video") return `${tr("Follow video")} · ${t.name}`;
+    return t.category === "audio" ? tr("Music (shown as Standard)") : tr("Fixed color (shown as warm white)");
+  }
+
+  // One or two sentences on what a preset does; empty for the user's own ones.
+  _presetAbout(id, p) {
+    if (p.source === "tv_style") return tr("The lights follow the style chosen in the TV's own Ambilight menu: its colors, speed and brightness. Change the style on the TV, not here. The other presets keep the look set here, whatever style the TV uses.");
+    return ABOUT[id]?.[0] === p.name ? tr(ABOUT[id][1]) : "";
+  }
+
+  _presetMeta(p, active) {
+    if (p.source === "tv_style") {
+      const style = active && this._state.tv_style;
+      return `${tr("Follows the TV")}${style ? ` · ${style.category === "video" ? style.name : this._tvStyle()}` : ""}`;
+    }
     return `${p.min_brightness}–${p.brightness}%${p.extra_lights.length ? ` · ${tr("+{n} non-Hue", { n: p.extra_lights.length })}` : ""}`;
   }
 
@@ -702,7 +727,7 @@ class AmbilightHuePanel extends HTMLElement {
     const s = this._state;
     this._setHtml(el, Object.entries(s.presets).map(([id, p]) => `
       <div class="chip ${id === s.active ? "active" : ""} ${id === this._editId ? "editing" : ""}" data-id="${esc(id)}">
-        <button class="chip-main" data-act="activate"><span class="pname">${esc(p.name)}</span><span class="pmeta">${esc(this._presetMeta(p))}</span></button>
+        <button class="chip-main" data-act="activate" title="${esc(this._presetAbout(id, p))}"><span class="pname">${esc(p.name)}</span><span class="pmeta">${esc(this._presetMeta(p, id === s.active))}</span></button>
         <button class="chip-edit" data-act="edit" title="${tr("Edit this preset without activating it")}" aria-label="${esc(tr("Edit {name}", { name: p.name }))}">✎</button>
       </div>`).join(""));
     el.querySelectorAll(".chip").forEach((card) => {
@@ -717,6 +742,9 @@ class AmbilightHuePanel extends HTMLElement {
     if (!el) return;
     const active = this._editId === this._state.active;
     el.innerHTML = `<span>${tr("Settings")} · <b>${esc(this._draft.name)}</b></span>${active ? `<span class="tag on">${tr("active")}</span>` : `<button class="small" id="activate-edited">${tr("Activate")}</button>`}`;
+    const about = this.shadowRoot.getElementById("about");
+    const style = active && this._draft.source === "tv_style" ? this._tvStyle() : "";
+    if (about) about.innerHTML = `${esc(this._presetAbout(this._editId, this._draft))}${style ? `<br><b>${esc(tr("On the TV now: {style}", { style }))}</b>` : ""}`;
     const b = el.querySelector("#activate-edited");
     if (b) b.onclick = () => this._activate(this._editId);
   }
@@ -744,6 +772,7 @@ class AmbilightHuePanel extends HTMLElement {
     const smode = d.smoothing_mode || "standard";
     el.innerHTML = `
       <div class="h" id="edithead"></div>
+      <div class="muted about" id="about"></div>
       ${basic.map((t) => this._sliderHtml(t, d)).join("")}
       ${this._selectHtml("darkc", "Ambilight on dark content", DARK_CONTENT, d.dark_content,
         "Glow kept on very dark scenes: Off turns the lights off, Low / Medium / High keep a dim glow in the scene color. Same values as the TV setting of the same name.")}
@@ -1010,6 +1039,8 @@ const CSS = `
   .h { font-size:17px; font-weight:500; margin-bottom:6px; display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
   .sub { font-weight:500; margin:18px 0 8px; color: var(--secondary-text-color); }
   .muted { color: var(--secondary-text-color); }
+  .about { margin:-4px 0 12px; }
+  .about:empty { display:none; }
   .err { color: var(--error-color); }
   .tag { font-size:12px; padding:2px 10px; border-radius:99px; border:1px solid var(--divider-color); color: var(--secondary-text-color); }
   .tag.on { border-color: var(--primary-color); color: var(--primary-color); }

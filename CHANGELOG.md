@@ -14,11 +14,28 @@
 ### Improved: quicker lights
 
 - New colors of the TV are sent to the Hue bridge right away instead of with the next regular frame: about 5 ms sooner on average, and 10 ms in the slowest cases (measured with a simulated TV). The bridge does not get more frames than before.
+- A Google TV or Android TV that answers quickly is read about 40 times a second instead of 25, because it can have about 48 new colors a second (measured on a 55OLED909). It starts with 25, and goes back to that for some minutes when the TV answers slowly or not at all. Titan OS and other experimental TVs are read as before.
 
 ### Improved: smoother non-Hue lights
 
 - New option *Small steps* for each non-Hue color light: changes that are hardly visible are sent too, instead of only steps of about 7 % or more. *Auto* does this for ESPHome lights only, because many Zigbee lights flicker with it. Try *Yes* for another fast light, such as WLED (not tested).
 - An ESPHome light that has an effect called *Smooth* now uses it during the sync by itself.
+
+### Improved: what the presets do
+
+- The panel now says in a sentence what each built-in preset is for. *TV Ambilight Style* explains that its look is chosen in the Ambilight menu of the TV, and shows which style the TV uses now.
+
+### Fixed: "TV stopped answering" after the TV was switched off
+
+- The panel now says that the TV is off or cannot be reached, not as an error, and the message goes away when the TV is back. The sync status sensor shows *stopped* instead of *error* then.
+
+### Fixed: old numbers while the sync is stopped
+
+- The reads per second and the answer time in the panel are shown only while the sync runs. They stayed there from the last time.
+
+### Changed: order of the presets
+
+- *TV Ambilight Style* is now the first preset in the list, followed by *Native*. The others keep their order.
 
 ### Fixed: "Allow USB debugging?" could not be answered any more
 

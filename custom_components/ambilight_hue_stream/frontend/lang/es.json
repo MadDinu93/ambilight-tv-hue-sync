@@ -109,8 +109,7 @@
  "TV Ambilight read": "Lectura Ambilight del televisor",
  "Hue bridge": "Puente Hue",
  "Tested at {time}.": "Probado a las {time}.",
- "The TV Ambilight read is the request the stream makes about 25 times a second; its 95th percentile matters most for smoothness.": "La lectura Ambilight es la petición que la sincronización hace unas 25 veces por segundo; su percentil 95 es lo que más importa para la fluidez.",
- "TV style": "Estilo de TV",
+ "The TV Ambilight read is the request the stream makes 25 to 40 times a second; its 95th percentile matters most for smoothness.": "La lectura Ambilight es la petición que la sincronización hace entre 25 y 40 veces por segundo; su percentil 95 es lo que más importa para la fluidez.",
  "+{n} non-Hue": "+{n} no Hue",
  "Edit this preset without activating it": "Editar este preajuste sin activarlo",
  "Edit {name}": "Editar {name}",
@@ -212,6 +211,7 @@
  "the Hue bridge no longer accepts this integration, it has to be linked again": "el puente Hue ya no acepta esta integración, hay que vincularlo de nuevo",
  "the Hue bridge shows a different certificate than the one saved at setup": "el puente Hue muestra un certificado distinto del guardado en la configuración",
  "TV stopped answering": "el televisor ha dejado de responder",
+ "the TV is off or cannot be reached": "el televisor está apagado o no se puede acceder a él",
  "Stop the sync first: the test changes the light's brightness and color": "Detén primero la sincronización: la prueba cambia el brillo y el color de la luz",
  "This light is already being tested": "Esta luz ya se está probando",
  "The lights are busy, try again in a moment": "Las luces están ocupadas, inténtalo de nuevo en un momento",
@@ -255,5 +255,14 @@
  "The TV asks “Allow USB debugging?”. Accept it there and tick “Always allow”, so that the TV's input is known. The question goes away when the input is changed.": "El televisor pregunta «¿Permitir depuración USB?». Acéptalo allí y marca «Permitir siempre», para que se conozca la entrada del televisor. La pregunta desaparece al cambiar de entrada.",
  "The TV source sensor (ADB) was not allowed on the TV, so its input is not known. Let the TV ask again, or switch the sensor off with Reconfigure.": "El sensor de la fuente de TV (ADB) no se permitió en el televisor, así que no se conoce su entrada. Haz que el televisor pregunte de nuevo o desactiva el sensor con Reconfigurar.",
  "Ask again on the TV": "Preguntar de nuevo en el televisor",
- "It comes from this integration if the TV shows this fingerprint: {key}": "Viene de esta integración si el televisor muestra esta huella: {key}"
+ "It comes from this integration if the TV shows this fingerprint: {key}": "Viene de esta integración si el televisor muestra esta huella: {key}",
+ "Follows the TV": "Sigue al televisor",
+ "The lights follow the style chosen in the TV's own Ambilight menu: its colors, speed and brightness. Change the style on the TV, not here. The other presets keep the look set here, whatever style the TV uses.": "Las luces siguen el estilo elegido en el menú Ambilight del televisor: sus colores, velocidad y brillo. Cambia el estilo en el televisor, no aquí. Los demás preajustes conservan el aspecto configurado aquí, sea cual sea el estilo del televisor.",
+ "On the TV now: {style}": "Ahora en el televisor: {style}",
+ "Imitates the TV's own Ambilight+Hue: the same zones and the same kind of transitions.": "Imita el Ambilight+Hue del propio televisor: las mismas zonas y el mismo tipo de transiciones.",
+ "Calm changes, for films.": "Cambios tranquilos, para películas.",
+ "Stronger colors and quicker changes, for action films.": "Colores más intensos y cambios más rápidos, para películas de acción.",
+ "Quick reactions, for games.": "Reacciones rápidas, para juegos.",
+ "The quickest reactions and the strongest colors.": "Las reacciones más rápidas y los colores más intensos.",
+ "Slow, soft and dimmed, for the background.": "Lento, suave y atenuado, para el fondo."
 }

@@ -109,8 +109,7 @@
  "TV Ambilight read": "Ambilight-Abfrage am TV",
  "Hue bridge": "Hue Bridge",
  "Tested at {time}.": "Getestet um {time}.",
- "The TV Ambilight read is the request the stream makes about 25 times a second; its 95th percentile matters most for smoothness.": "Die Ambilight-Abfrage am TV ist die Anfrage, die während der Synchronisierung etwa 25-mal pro Sekunde läuft; ihr 95. Perzentil ist für die Flüssigkeit am wichtigsten.",
- "TV style": "TV-Stil",
+ "The TV Ambilight read is the request the stream makes 25 to 40 times a second; its 95th percentile matters most for smoothness.": "Die Ambilight-Abfrage am TV ist die Anfrage, die während der Synchronisierung 25- bis 40-mal pro Sekunde läuft; ihr 95. Perzentil ist für die Flüssigkeit am wichtigsten.",
  "+{n} non-Hue": "+{n} Nicht-Hue",
  "Edit this preset without activating it": "Dieses Preset bearbeiten, ohne es zu aktivieren",
  "Edit {name}": "{name} bearbeiten",
@@ -212,6 +211,7 @@
  "the Hue bridge no longer accepts this integration, it has to be linked again": "die Hue Bridge akzeptiert diese Integration nicht mehr, sie muss neu verknüpft werden",
  "the Hue bridge shows a different certificate than the one saved at setup": "die Hue Bridge zeigt ein anderes Zertifikat als das bei der Einrichtung gespeicherte",
  "TV stopped answering": "der Fernseher antwortet nicht mehr",
+ "the TV is off or cannot be reached": "der Fernseher ist aus oder nicht erreichbar",
  "Stop the sync first: the test changes the light's brightness and color": "Stoppe zuerst die Synchronisierung: Der Test ändert Helligkeit und Farbe der Lampe",
  "This light is already being tested": "Diese Lampe wird bereits getestet",
  "The lights are busy, try again in a moment": "Die Lampen sind beschäftigt, versuche es gleich noch einmal",
@@ -255,5 +255,14 @@
  "The TV asks “Allow USB debugging?”. Accept it there and tick “Always allow”, so that the TV's input is known. The question goes away when the input is changed.": "Der Fernseher fragt „USB-Debugging zulassen?“. Dort bestätigen und „Immer zulassen“ ankreuzen, damit der Eingang des Fernsehers bekannt ist. Die Frage verschwindet, wenn der Eingang gewechselt wird.",
  "The TV source sensor (ADB) was not allowed on the TV, so its input is not known. Let the TV ask again, or switch the sensor off with Reconfigure.": "Der Sensor für die TV-Quelle (ADB) wurde am Fernseher nicht zugelassen, daher ist der Eingang nicht bekannt. Den Fernseher erneut fragen lassen oder den Sensor mit „Neu konfigurieren“ ausschalten.",
  "Ask again on the TV": "Am Fernseher erneut fragen",
- "It comes from this integration if the TV shows this fingerprint: {key}": "Sie kommt von dieser Integration, wenn der Fernseher diesen Fingerabdruck zeigt: {key}"
+ "It comes from this integration if the TV shows this fingerprint: {key}": "Sie kommt von dieser Integration, wenn der Fernseher diesen Fingerabdruck zeigt: {key}",
+ "Follows the TV": "Folgt dem Fernseher",
+ "The lights follow the style chosen in the TV's own Ambilight menu: its colors, speed and brightness. Change the style on the TV, not here. The other presets keep the look set here, whatever style the TV uses.": "Die Lichter folgen dem Stil, der im Ambilight-Menü des Fernsehers gewählt ist: seinen Farben, seiner Geschwindigkeit und Helligkeit. Den Stil am Fernseher ändern, nicht hier. Die anderen Presets behalten das hier eingestellte Aussehen, egal welchen Stil der Fernseher nutzt.",
+ "On the TV now: {style}": "Jetzt am Fernseher: {style}",
+ "Imitates the TV's own Ambilight+Hue: the same zones and the same kind of transitions.": "Ahmt das eigene Ambilight+Hue des Fernsehers nach: dieselben Zonen und dieselbe Art von Übergängen.",
+ "Calm changes, for films.": "Ruhige Wechsel, für Filme.",
+ "Stronger colors and quicker changes, for action films.": "Kräftigere Farben und schnellere Wechsel, für Actionfilme.",
+ "Quick reactions, for games.": "Schnelle Reaktionen, für Spiele.",
+ "The quickest reactions and the strongest colors.": "Die schnellsten Reaktionen und die kräftigsten Farben.",
+ "Slow, soft and dimmed, for the background.": "Langsam, sanft und gedimmt, für den Hintergrund."
 }

@@ -2,7 +2,7 @@
 
 The probes, all measured from Home Assistant:
 * a ping to the TV (ICMP when `icmplib` is available, otherwise the time to open a TCP connection),
-* the TV's `/ambilight/measured` endpoint, the exact request the stream polls ~25 times a second,
+* the TV's `/ambilight/measured` endpoint, the exact request the stream polls 25 to 40 times a second,
 * for the report also both color lists of the TV, to see which one is usable (tv.check_colors),
 * a TCP connection to the Hue bridge (the stream itself is UDP, but the round trip is the same path).
 """

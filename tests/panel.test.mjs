@@ -197,6 +197,15 @@ test("the panel speaks the user's language, and English when that is not there",
   };
   p._state = state(undefined, { running: false, error: "TV stopped answering" });
   assert.match(await drawn("ro"), /▶ Pornește.*Oprită: televizorul nu mai răspunde/s);
+  const stats = { tv_reads_per_s: 44.3, tv_read_median_ms: 8 };
+  p._state = state(undefined, { running: true, stats });
+  p._renderStatus();
+  assert.match(el.innerHTML, /44\.3\/s · 8 ms/);
+  p._state = state(undefined, { running: false, error: null, tv_off: true, stats });
+  p._renderStatus();
+  assert.doesNotMatch(el.innerHTML, /44\.3/);
+  assert.match(el.innerHTML, /class="">Oprită: televizorul este oprit/);
+  p._state = state(undefined, { running: false, error: "TV stopped answering" });
   assert.match(await drawn("de-CH"), /▶ Starten/);
   assert.match(await drawn("pl"), /▶ Start<.*Stopped: TV stopped answering/s);
   assert.deepEqual(asked, ["/ambilight_hue_stream_static/lang/ro.json", "/ambilight_hue_stream_static/lang/de.json"]);
@@ -323,6 +332,20 @@ test("the panel tells that the TV waits for an answer, and can make it ask again
   assert.match(el.innerHTML, /was not allowed on the TV/);
   await buttons[0].onclick();
   assert.equal(p.sent.at(-1)[0], "ask_adb");
+});
+
+test("the panel says what a preset does, and which style the TV uses", () => {
+  const p = open();
+  const about = { innerHTML: "" }, chips = { innerHTML: "", querySelectorAll: () => [] };
+  p.shadowRoot.getElementById = (id) => ({ about, presets: chips, edithead: { querySelector: () => null } })[id] ?? null;
+  const presets = { tv_style: preset("Mine", { source: "tv_style" }), movie: preset("Movie"), game: preset("Renamed") };
+  p._state = state(presets, { active: "tv_style", tv_style: { category: "video", name: "Game" } });
+  p._renderPresets();
+  assert.match(chips.innerHTML, /Follows the TV · Game/);
+  const show = (id) => { p._editId = id; p._draft = presets[id]; p._renderEditorHead(); return about.innerHTML; };
+  assert.match(show("tv_style"), /Change the style on the TV.*On the TV now: Follow video · Game/);
+  assert.equal(show("movie"), "Calm changes, for films.");
+  assert.equal(show("game"), "");
 });
 
 test("a preset that follows the TV's style shows everything of its own that applies, the delay too", () => {

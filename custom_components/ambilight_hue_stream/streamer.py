@@ -21,6 +21,9 @@ from .zones import ZoneSampler
 _LOGGER = logging.getLogger(__name__)
 
 
+TV_SILENT = "TV stopped answering"
+
+
 class AreaMissingError(Exception):
     """The entertainment area chosen at setup is no longer on the bridge."""
 
@@ -47,22 +50,31 @@ class _Clock:
     """When to send the next frame: right when the TV gave new colors, and in between often enough for smooth fades.
 
     The frames are timed to the TV instead of added to a fixed rhythm, because the bridge should not get more than about
-    60 a second. The TV answers about every 40 ms, which makes it one frame at once and one 20 ms later.
+    60 a second. A TV that is read every 40 ms makes it one frame at once and one 20 ms later. One that is read about every
+    23 ms gives enough frames by itself: the one in between is only sent when new colors are late.
     """
 
     PERIOD = 1 / SEND_HZ
     MIN_GAP = PERIOD / 2  # new colors right after a frame wait this long
+    OFTEN = 0.034  # new colors at most this far apart need no frame in between
 
     def __init__(self, now: float) -> None:
         self.due = self._sent = now
         self._repeats = 0  # frames since the last new colors
+        self._new_at = -1.0
+        self._apart = 1.0  # how far apart new colors come, on average
 
     def sent(self, now: float, new: bool) -> None:
         """A frame goes out now. `new`: with colors the TV has just given."""
         self._sent = now
         self._repeats = 0 if new else self._repeats + 1
+        if new:
+            self._apart += 0.2 * (min(1.0, now - self._new_at) - self._apart)
+            self._new_at = now
         # The third frame gives the next colors some more time to arrive, or it would go out just before them.
         step = self.PERIOD * (1.5 if self._repeats == 1 else 1)
+        if new and self._apart < self.OFTEN:
+            step = self.PERIOD * 1.8
         self.due = now + step if new or now - self.due > self.PERIOD else self.due + step
 
     def wait(self, fresh: threading.Event) -> None:
@@ -706,7 +718,7 @@ class Streamer:
                 if now - latest["t"] > TV_GIVEUP_S:
                     if self.tv.refuses:
                         raise RuntimeError("The TV refuses every request. Unplug it for a minute, then switch it on again")
-                    raise RuntimeError("TV stopped answering")
+                    raise RuntimeError(TV_SILENT)
                 new = fresh.is_set()
                 fresh.clear()  # before `latest` is read, so that nothing newer is missed
                 clock.sent(now, new)

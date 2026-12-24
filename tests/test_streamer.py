@@ -419,7 +419,7 @@ def test_an_extra_light_with_a_glow_is_not_switched_off():
 
 
 # ---------------------------------------------------------------- when frames are sent
-@pytest.mark.parametrize("every_ms", [35, 40, 41, 47, 60, 100, 250, 5000])
+@pytest.mark.parametrize("every_ms", [20, 23, 25, 28, 30, 33, 35, 40, 41, 47, 60, 100, 250, 5000])
 def test_new_colors_are_sent_at_once_without_more_frames(monkeypatch, every_ms):
     """The clock on a simulated time line, with a TV that answers every `every_ms`."""
     now = [0.0]
@@ -443,7 +443,7 @@ def test_new_colors_are_sent_at_once_without_more_frames(monkeypatch, every_ms):
         clock.sent(now[0], new)
         clock.wait(fresh)
     rate = len(sent) / sent[-1]
-    assert 40 <= rate <= 61, rate  # the bridge itself passes on about 25
+    assert (29 if every_ms < 35 else 40) <= rate <= 61, rate  # the bridge itself passes on about 25
     assert max(delays) <= 0.0101 and sum(delays) / len(delays) < 0.004
     gaps = [b - a for a, b in zip(sent, sent[1:])]
-    assert min(gaps) >= 0.0099 and max(gaps) <= 0.0301
+    assert min(gaps) >= 0.0099 and max(gaps) <= (0.0361 if every_ms < 35 else 0.0301)

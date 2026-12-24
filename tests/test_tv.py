@@ -251,6 +251,68 @@ def test_pace():
         assert careful.wait == pytest.approx(wait)
 
 
+def feed(pace, took, count):
+    for _ in range(count):
+        pace.answered(took)
+    return pace.wait
+
+
+def test_a_quick_google_tv_is_read_more_often_after_a_while():
+    pace = Tv(HOST).pace()
+    assert feed(pace, 11, 50) == 0.03
+    assert 0.012 < feed(pace, 11, 300) < 0.03
+    assert feed(pace, 11, 2000) == 0.012
+    assert feed(pace, 3, 1) == pytest.approx(0.019)  # not more often than the TV has new colors
+    assert feed(pace, 45, 1) == 0.03  # a late answer is followed by the usual pause
+    assert feed(pace, 11, 1) == 0.012  # but one alone changes nothing
+
+
+@pytest.mark.parametrize("took", [40, 80])
+def test_a_slower_tv_is_read_as_before(took):
+    assert feed(Tv(HOST).pace(), took, 2000) == 0.03
+
+
+def test_a_tv_that_gets_slow_is_read_as_before_for_a_while():
+    pace = Tv(HOST).pace()
+    feed(pace, 11, 2000)
+    feed(pace, 120, 4)
+    assert feed(pace, 11, 5000) == 0.03
+
+
+def slowdown(pace):
+    """Quick answers until it is read as fast as it gets again, after it was slow for a moment."""
+    feed(pace, 120, 4)
+    assert feed(pace, 11, 1) == 0.03
+    count = 0
+    while feed(pace, 11, 100) > 0.012:
+        count += 100
+        assert count < 200000
+    return count
+
+
+def test_reading_faster_is_tried_again_later_and_less_often_each_time():
+    pace = Tv(HOST).pace()
+    feed(pace, 11, 2000)
+    waits = [slowdown(pace) for _ in range(6)]
+    assert waits[0] == pytest.approx(7500, rel=0.1)
+    assert waits[1] == pytest.approx(15000, rel=0.1)
+    assert waits[4] == pytest.approx(waits[5], rel=0.01)  # the longest wait
+    feed(pace, 11, 24000)  # a long time without trouble
+    assert slowdown(pace) == pytest.approx(waits[0], rel=0.05)
+
+
+def test_after_an_error_the_tv_has_to_prove_itself_again():
+    pace = Tv(HOST).pace()
+    feed(pace, 11, 2000)
+    pace.failed()
+    assert feed(pace, 11, 50) == 0.03
+    assert feed(pace, 11, 2000) == 0.012
+    for _ in range(4):
+        pace.failed()
+        feed(pace, 11, 150)
+    assert feed(pace, 11, 5000) == 0.03
+
+
 # ---------------------------------------------------------------- check and report
 @pytest.mark.parametrize(
     ("measured", "processed", "usable", "words"),
