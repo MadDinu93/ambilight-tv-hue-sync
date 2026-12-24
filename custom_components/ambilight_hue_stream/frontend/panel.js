@@ -536,12 +536,20 @@ class AmbilightHuePanel extends HTMLElement {
     let closed = this._noteClosed === key;
     try { closed = closed || localStorage.getItem(key) === "closed"; } catch { /* storage is blocked */ }
     const report = `<button class="small ghost" data-act="report">${tr("Send a report")}</button>`;
+    const question = s.tv_online && s.auto?.question;
     this._setHtml(el, `
+      ${question ? `<div class="card note"><span>${question === "asking" ? tr("The TV asks “Allow USB debugging?”. Accept it there and tick “Always allow”, so that the TV's input is known. The question goes away when the input is changed.") : tr("The TV source sensor (ADB) was not allowed on the TV, so its input is not known. Let the TV ask again, or switch the sensor off with Reconfigure.")}${question === "asking" && s.auto.fingerprint ? `<br><small>${tr("It comes from this integration if the TV shows this fingerprint: {key}", { key: `<code>${esc(s.auto.fingerprint)}</code>` })}</small>` : ""}</span><button class="small ghost" data-act="adb">${tr("Ask again on the TV")}</button></div>` : ""}
       ${s.no_colors ? `<div class="card note bad"><span>${tr("The TV has not shown a single color for a while. Is Ambilight switched on, and is there a picture? If so, this TV may not give its colors to other devices.")}</span>${report}</div>` : ""}
       ${s.experimental && !closed ? `<div class="card note"><span>${tr("Support for this TV is experimental.")}</span>${report}<button class="small ghost" data-act="close" aria-label="${tr("Close")}" title="${tr("Close")}">✕</button></div>` : ""}`);
     el.querySelectorAll("button").forEach((b) => {
-      b.onclick = () => (b.dataset.act === "report" ? this._openReport() : this._closeNote(key));
+      b.onclick = () => (b.dataset.act === "adb" ? this._askAdb(b) : b.dataset.act === "report" ? this._openReport() : this._closeNote(key));
     });
+  }
+
+  async _askAdb(button) {
+    button.disabled = true;
+    try { await this._msg("ask_adb"); } catch (e) { alert(tr(String(e.message || e))); }
+    setTimeout(() => { button.disabled = false; }, 3000); // the TV needs a moment to show it
   }
 
   _closeNote(key) {

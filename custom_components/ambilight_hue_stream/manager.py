@@ -599,6 +599,8 @@ class Manager:
         return {
             "mode": options.get(OPT_AUTO, AUTO_OFF),
             "has_adb": self.adb is not None,
+            "question": self.adb.question if self.adb else None,
+            "fingerprint": self.adb.fingerprint if self.adb else None,
             "input": self.source_key(self.adb.source if self.adb else None),
             "presets": {k: pid for k in SOURCE_KEYS if (pid := options.get(OPT_PRESET_PREFIX + k)) in self.presets},
         }

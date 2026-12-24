@@ -249,5 +249,9 @@
  "Report about your TV": "Informe sobre tu televisor",
  "Does something behave oddly, or does everything work well? A report shows the developer how the integration works on your TV. It is most useful with a colorful picture on the TV.": "¿Algo se comporta de forma extraña o todo funciona bien? El informe muestra al desarrollador cómo funciona la integración en tu televisor. Es más útil con una imagen colorida en el televisor.",
  "Collecting… (about 20 s)": "Recopilando datos… (unos 20 s)",
- "Create the report": "Crear el informe"
+ "Create the report": "Crear el informe",
+ "The TV asks “Allow USB debugging?”. Accept it there and tick “Always allow”, so that the TV's input is known. The question goes away when the input is changed.": "El televisor pregunta «¿Permitir depuración USB?». Acéptalo allí y marca «Permitir siempre», para que se conozca la entrada del televisor. La pregunta desaparece al cambiar de entrada.",
+ "The TV source sensor (ADB) was not allowed on the TV, so its input is not known. Let the TV ask again, or switch the sensor off with Reconfigure.": "El sensor de la fuente de TV (ADB) no se permitió en el televisor, así que no se conoce su entrada. Haz que el televisor pregunte de nuevo o desactiva el sensor con Reconfigurar.",
+ "Ask again on the TV": "Preguntar de nuevo en el televisor",
+ "It comes from this integration if the TV shows this fingerprint: {key}": "Viene de esta integración si el televisor muestra esta huella: {key}"
 }

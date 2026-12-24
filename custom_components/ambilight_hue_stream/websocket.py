@@ -45,7 +45,7 @@ def _lights(hass: HomeAssistant) -> list[dict]:
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_colors, ws_connection_test, ws_report, ws_import, ws_detect_rate, ws_set_auto, ws_pairs, ws_set_area):
+    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_colors, ws_connection_test, ws_report, ws_import, ws_detect_rate, ws_set_auto, ws_ask_adb, ws_pairs, ws_set_area):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -226,6 +226,18 @@ def ws_set_auto(hass, connection, msg):
         mgr.set_auto(msg.get("mode"), msg.get("presets"))
     except ValueError as exc:
         return connection.send_error(msg["id"], "invalid", str(exc))
+    _reply(hass, connection, msg, mgr)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/ask_adb", vol.Optional("entry_id"): str})
+@callback
+def ws_ask_adb(hass, connection, msg):
+    """Show "Allow USB debugging?" on the TV again."""
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
+    if mgr.adb:
+        mgr.adb.ask_again()
     _reply(hass, connection, msg, mgr)
 
 

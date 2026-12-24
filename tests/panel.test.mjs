@@ -306,6 +306,25 @@ test("the note about experimental support is only there for such a TV, and stays
   assert.doesNotMatch(el.innerHTML, /is experimental/);
 });
 
+test("the panel tells that the TV waits for an answer, and can make it ask again", async () => {
+  const p = open();
+  const buttons = [{ dataset: { act: "adb" } }];
+  const el = { innerHTML: "", querySelectorAll: () => buttons };
+  p.shadowRoot.getElementById = (id) => (id === "notes" ? el : null);
+  const show = (question, more = {}) => { p._state = state(undefined, { tv_online: true, auto: { question, fingerprint: "90:2F" }, ...more }); p._renderNotes(); };
+  show(null);
+  assert.doesNotMatch(el.innerHTML, /note/);
+  show("asking", { tv_online: false });
+  assert.doesNotMatch(el.innerHTML, /note/);
+  show("asking");
+  assert.match(el.innerHTML, /Allow USB debugging/);
+  assert.match(el.innerHTML, /<code>90:2F<\/code>/);
+  show("unanswered");
+  assert.match(el.innerHTML, /was not allowed on the TV/);
+  await buttons[0].onclick();
+  assert.equal(p.sent.at(-1)[0], "ask_adb");
+});
+
 test("a preset that follows the TV's style shows everything of its own that applies, the delay too", () => {
   const p = open();
   const fields = (more) => {

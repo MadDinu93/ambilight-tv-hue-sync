@@ -249,5 +249,9 @@
  "Report about your TV": "Rapport over je tv",
  "Does something behave oddly, or does everything work well? A report shows the developer how the integration works on your TV. It is most useful with a colorful picture on the TV.": "Gedraagt iets zich vreemd, of werkt alles goed? Een rapport laat de ontwikkelaar zien hoe de integratie op jouw tv werkt. Het is het nuttigst met een kleurrijk beeld op de tv.",
  "Collecting… (about 20 s)": "Gegevens verzamelen… (ongeveer 20 s)",
- "Create the report": "Rapport maken"
+ "Create the report": "Rapport maken",
+ "The TV asks “Allow USB debugging?”. Accept it there and tick “Always allow”, so that the TV's input is known. The question goes away when the input is changed.": "De tv vraagt ‘USB-foutopsporing toestaan?’. Accepteer dit daar en vink ‘Altijd toestaan’ aan, zodat de ingang van de tv bekend is. De vraag verdwijnt als je van ingang wisselt.",
+ "The TV source sensor (ADB) was not allowed on the TV, so its input is not known. Let the TV ask again, or switch the sensor off with Reconfigure.": "De sensor voor de tv-bron (ADB) is op de tv niet toegestaan, dus de ingang is niet bekend. Laat de tv het opnieuw vragen of zet de sensor uit met Opnieuw configureren.",
+ "Ask again on the TV": "Opnieuw vragen op de tv",
+ "It comes from this integration if the TV shows this fingerprint: {key}": "De vraag komt van deze integratie als de tv deze vingerafdruk toont: {key}"
 }

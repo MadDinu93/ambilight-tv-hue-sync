@@ -128,7 +128,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     mgr = Manager(hass, entry, f"{DOMAIN}_{entry.entry_id}_update")
     await mgr.async_load()
     if entry.data.get(CONF_ADB, True):
-        mgr.adb = AdbSource(hass, entry.data[CONF_TV_HOST], hass.config.path(".storage", f"{DOMAIN}_adbkey"), lambda source: mgr.on_tv_source(source), lambda: mgr.tv_online)
+        mgr.adb = AdbSource(hass, entry.data[CONF_TV_HOST], hass.config.path(".storage", f"{DOMAIN}_adbkey"), lambda source: mgr.on_tv_source(source), lambda: mgr.tv_online, mgr.notify)
         mgr.adb.start()
     elif stale := er.async_get(hass).async_get_entity_id(Platform.SENSOR, DOMAIN, f"{entry.entry_id}_tv_source"):
         er.async_get(hass).async_remove(stale)  # the sensor was switched off with Reconfigure

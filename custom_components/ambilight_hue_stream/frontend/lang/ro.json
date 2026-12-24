@@ -249,5 +249,9 @@
  "Report about your TV": "Raport despre televizor",
  "Does something behave oddly, or does everything work well? A report shows the developer how the integration works on your TV. It is most useful with a colorful picture on the TV.": "Ceva se comportă ciudat sau totul merge bine? Raportul îi arată dezvoltatorului cum merge integrarea pe televizorul tău. Este cel mai util cu o imagine colorată pe televizor.",
  "Collecting… (about 20 s)": "Se adună datele… (circa 20 s)",
- "Create the report": "Creează raportul"
+ "Create the report": "Creează raportul",
+ "The TV asks “Allow USB debugging?”. Accept it there and tick “Always allow”, so that the TV's input is known. The question goes away when the input is changed.": "Televizorul întreabă „Permiteți depanarea USB?”. Acceptă acolo și bifează „Permiteți întotdeauna”, ca să se cunoască intrarea televizorului. Întrebarea dispare când schimbi intrarea.",
+ "The TV source sensor (ADB) was not allowed on the TV, so its input is not known. Let the TV ask again, or switch the sensor off with Reconfigure.": "Senzorul pentru sursa TV (ADB) nu a fost permis pe televizor, deci intrarea lui nu se cunoaște. Pune televizorul să întrebe din nou sau oprește senzorul cu Reconfigurare.",
+ "Ask again on the TV": "Întreabă din nou pe televizor",
+ "It comes from this integration if the TV shows this fingerprint: {key}": "Vine de la această integrare dacă televizorul arată amprenta: {key}"
 }
