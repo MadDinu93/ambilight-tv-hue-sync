@@ -43,6 +43,34 @@ def _split_luma(c: list[float]) -> tuple[float, list[float]]:
     return lum, ([v / lum for v in c] if lum > 1e-4 else [1.0, 1.0, 1.0])
 
 
+class _Clock:
+    """When to send the next frame: right when the TV gave new colors, and in between often enough for smooth fades.
+
+    The frames are timed to the TV instead of added to a fixed rhythm, because the bridge should not get more than about
+    60 a second. The TV answers about every 40 ms, which makes it one frame at once and one 20 ms later.
+    """
+
+    PERIOD = 1 / SEND_HZ
+    MIN_GAP = PERIOD / 2  # new colors right after a frame wait this long
+
+    def __init__(self, now: float) -> None:
+        self.due = self._sent = now
+        self._repeats = 0  # frames since the last new colors
+
+    def sent(self, now: float, new: bool) -> None:
+        """A frame goes out now. `new`: with colors the TV has just given."""
+        self._sent = now
+        self._repeats = 0 if new else self._repeats + 1
+        # The third frame gives the next colors some more time to arrive, or it would go out just before them.
+        step = self.PERIOD * (1.5 if self._repeats == 1 else 1)
+        self.due = now + step if new or now - self.due > self.PERIOD else self.due + step
+
+    def wait(self, fresh: threading.Event) -> None:
+        """Sleep until the next frame is due, or until there are new colors."""
+        if (left := self.due - time.monotonic()) > 0 and fresh.wait(left):
+            time.sleep(max(0.0, self._sent + self.MIN_GAP - time.monotonic()))
+
+
 _WARM_WHITE = (1.0, 0.85, 0.7)
 
 
@@ -82,6 +110,20 @@ def tone(rgb: list[float], s: dict) -> list[float]:
     # Normalising a few 8-bit counts to full colour would turn noise into random vivid hues.
     k = _smoothstep(lum / CHROMA_FULL_LEVEL)
     return [(k * v / lum + (1 - k) * w) * out_l for v, w in zip(rgb, _WARM_WHITE)]
+
+
+# A light told to be dimmer than it can may switch off. The lowest step of a Hue light is 1/254; other lights are switched
+# off below 3 of 255 (see `extra_command`).
+HUE_FLOOR = 1 / 254
+EXTRA_FLOOR = 3.2 / 255
+
+
+def keep_lit(rgb: list[float], floor: float, s: dict) -> list[float]:
+    """With a glow chosen for dark scenes, no light gets a level so low that it goes out. Zero stays zero."""
+    level = max(rgb)
+    if s["dark_content"] == "off" or not 0 < level < floor:
+        return rgb
+    return [v * floor / level for v in rgb]
 
 
 def active_params(s: dict) -> dict:
@@ -266,6 +308,7 @@ class Streamer:
         self.hue_out: dict[int, list[float]] = {}  # channel id -> RGB (0..1, brightness applied) the Hue lights show now
         self._orig: dict[int, list[float]] = {}  # channel id -> RGB the light had before streaming
         self._chans: list[dict] = []  # the area's channels as last read from the bridge; replaced, never changed in place
+        self._floors: dict[str, float] = {}  # entertainment service id -> the lowest level (0..1) the light can show
         self._light_names: dict[str, str] = {}  # entertainment service id -> name
         self.on_auth_error: Callable[[str], None] | None = None  # called (from a thread) with "tv" or "hue"
         self.reconnecting = False  # the Hue session ended and is being set up again
@@ -374,6 +417,9 @@ class Streamer:
             ent_owner = {e["id"]: e["owner"]["rid"] for e in http.get(
                 f"https://{self.cfg['hue_host']}/clip/v2/resource/entertainment", timeout=5).json()["data"]}
             light_by_owner = {d["owner"]["rid"]: d for d in lights if d["id"] in wanted}
+            # Of all lights, because one may be added to the area while it streams.
+            lowest = {d["owner"]["rid"]: (d.get("dimming") or {}).get("min_dim_level") or 0 for d in lights}
+            self._floors = {ent: lowest.get(owner, 0) / 100 for ent, owner in ent_owner.items()}
             self._orig = {}
             for ch in area.get("channels", []):
                 data = light_by_owner.get(ent_owner.get(ch["members"][0]["service"]["rid"]))
@@ -473,6 +519,7 @@ class Streamer:
         chans = self.refresh_positions()
         # What the last TV frame asks for: the channels together with one color for each of them.
         latest: dict = {"hue": ([], []), "extra": [], "t": time.monotonic()}
+        fresh = threading.Event()  # `latest` has colors that were not sent yet
         reads: list[float] = []
 
         sampler, sampler_extra = ZoneSampler(), ZoneSampler()
@@ -517,6 +564,7 @@ class Streamer:
             latest["hue"] = (now_chans, sampler.sample(layer, hue_pos, mode, spread, count, hue_zones, sat))
             latest["extra"] = sampler_extra.sample(layer, extra_pos, mode, spread, count, extra_zones, sat)
             latest["t"] = time.monotonic()
+            fresh.set()
 
         threading.Thread(target=reader, name="ambilight_hue_stream_tv", daemon=True).start()
 
@@ -607,10 +655,9 @@ class Streamer:
 
         ent_id = cfg["entertainment_id"].encode()
         hue_lane, extra_lane = _Lane(), _Lane()
-        period = 1 / SEND_HZ
         seq, last, last_stats = 0, time.monotonic(), time.monotonic()
         t_start = last
-        next_tick = last
+        clock = _Clock(last)
         last_reconnect = -1e9
         try:
             while not stop.is_set():
@@ -620,10 +667,16 @@ class Streamer:
                     if self.tv.refuses:
                         raise RuntimeError("The TV refuses every request. Unplug it for a minute, then switch it on again")
                     raise RuntimeError("TV stopped answering")
+                new = fresh.is_set()
+                fresh.clear()  # before `latest` is read, so that nothing newer is missed
+                clock.sent(now, new)
                 s = self.settings
                 frame_chans, colors = latest["hue"]
                 if colors:
-                    cur = hue_lane.step(colors, now, dt, s)
+                    cur = [
+                        keep_lit(rgb, max(HUE_FLOOR, self._floors.get(c.get("key", "").split(":")[0], 0)), s)
+                        for rgb, c in zip(hue_lane.step(colors, now, dt, s), frame_chans)
+                    ]
                     k = min(1.0, (now - t_start) / FADE_IN_S)
                     if k < 1.0:
                         k = k * k * (3 - 2 * k)
@@ -654,22 +707,16 @@ class Streamer:
                             break
                         client = new_client
                         lost.clear()
-                        last = last_reconnect = next_tick = time.monotonic()
+                        last = last_reconnect = time.monotonic()
                     seq += 1
                 if latest["extra"]:
-                    self.extra_out = extra_lane.step(latest["extra"], now, dt, s)
+                    self.extra_out = [keep_lit(rgb, EXTRA_FLOOR, s) for rgb in extra_lane.step(latest["extra"], now, dt, s)]
                 if now - last_stats > 10 and reads:
                     v = sorted(reads)
                     self.stats = {"tv_reads_per_s": round(len(v) / (now - last_stats), 1), "tv_read_median_ms": round(v[len(v) // 2])}
                     reads.clear()
                     last_stats = now
                     self._on_change()
-                # Sleep to a fixed schedule so the work above does not slow the stream below SEND_HZ.
-                next_tick += period
-                wait = next_tick - time.monotonic()
-                if wait > 0:
-                    stop.wait(wait)
-                else:
-                    next_tick = time.monotonic()  # fell behind: carry on from now instead of bursting
+                clock.wait(fresh)
         finally:
             client.close()

@@ -153,7 +153,7 @@ The report in the panel is most useful with a colorful picture on the TV, and he
 | Gain / Curve | How strongly the TV's (low) measured values are boosted, and the brightness response. |
 | Min / Max brightness | The range the lights use on lit scenes. |
 | Saturation | Above 1 = more vivid, below 1 = more pastel. If the Hue lights look more vivid than the LEDs behind the TV, try 0.55 to 0.8. |
-| Ambilight on dark content | Glow kept on near-black scenes (Off / Low / Medium / High). |
+| Ambilight on dark content | Glow kept on near-black scenes (Off / Low / Medium / High). Unless it is Off, no light is dimmed below the lowest level it can show. |
 | Non-Hue lights | Extra `light.*` entities with their own position on the screen (see below). |
 
 ### Lights follow
@@ -275,8 +275,8 @@ its firmware applies either way.
 |---|---|---|---|---|---|
 | Colours come from | The TV's Ambilight measurement (about 25 reads/s) | The TV's own algorithm | The TV's Ambilight data | A capture card on the HDMI signal | The HDMI signal passing through the box |
 | How lights are driven | Hue Entertainment (UDP), 50 Hz | Hue Entertainment; on the tested TV it falls back to one REST command per light† | One REST command per light | Hue Entertainment | Hue Entertainment |
-| Update rate | 50 frames/s to all lights | Streaming: not measured. REST fallback on the tested TV: about 5 commands/s in total† | About 10 commands/s for the whole bridge | Capture and software dependent | Not measured |
-| Lag | About 10 ms network (measured), at most 40 ms sampling and 20 ms per frame (estimate), then the smoothing you pick: preset time constants range from 40 to 1200 ms. The Native preset applies the same filter as the TV (next column) | The TV's own processing: a temporal filter of about 140 ms when the light gets brighter and about 380 ms when it gets darker (decoded from the firmware, assuming a 50 Hz internal rate), plus the stream transport (not measured) | About 1 to 1.5 s with 6 lights at 3 updates/s (observed with the Ambilight Sync add-on) | Not measured; no published figure found. Includes the grabber's own latency | Not measured; launch material claims no lag, but I found no independent figure |
+| Update rate | About 50 frames/s to all lights, timed to the TV's answers | Streaming: not measured. REST fallback on the tested TV: about 5 commands/s in total† | About 10 commands/s for the whole bridge | Capture and software dependent | Not measured |
+| Lag | About 10 ms network (measured), at most 40 ms sampling and 10 ms until the frame is sent (estimate), then the smoothing you pick: preset time constants range from 40 to 1200 ms. The Native preset applies the same filter as the TV (next column) | The TV's own processing: a temporal filter of about 140 ms when the light gets brighter and about 380 ms when it gets darker (decoded from the firmware, assuming a 50 Hz internal rate), plus the stream transport (not measured) | About 1 to 1.5 s with 6 lights at 3 updates/s (observed with the Ambilight Sync add-on) | Not measured; no published figure found. Includes the grabber's own latency | Not measured; launch material claims no lag, but I found no independent figure |
 | Extra hardware | None | None | None | Capture card and HDMI splitter | The box itself |
 | Works with other TVs and sources | Philips Ambilight TVs only: Android / Google TV, others experimental | Philips Ambilight TVs only | Philips Ambilight TVs only | Any HDMI source | Any HDMI source |
 | HDR / copy protection | Not an issue (reads Ambilight data) | Not an issue | Not an issue | Needs tone mapping and an HDCP-free path | Handled by the box |

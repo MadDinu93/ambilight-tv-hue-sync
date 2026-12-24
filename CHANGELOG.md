@@ -1,5 +1,15 @@
 # Changelog
 
+## Next version (not released yet)
+
+### Improved: Ambilight on dark content
+
+- With *Low*, *Medium* or *High*, no light is dimmed below what it can show, so that it does not go out on dark scenes. The lowest level of each Hue light is read from the bridge; other lights stay just above the level at which they are switched off. This matters most with a low *Max brightness*. *Off* still turns the lights off.
+
+### Improved: quicker lights
+
+- New colors of the TV are sent to the Hue bridge right away instead of with the next regular frame: about 5 ms sooner on average, and 10 ms in the slowest cases (measured with a simulated TV). The bridge does not get more frames than before.
+
 ## 0.12.0
 
 Restart Home Assistant after updating, then reload the browser page.

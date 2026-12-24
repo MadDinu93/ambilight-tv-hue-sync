@@ -314,3 +314,78 @@ def test_native_delay_works_with_the_style_of_the_tv(delay, at_once):
     for i in range(200):
         late = lane.step([[0.8] * 3], 0.12 + i / 50, 0.02, settings)[0][0]
     assert late > dark + 0.2
+
+
+# ---------------------------------------------------------------- the lowest level of a light
+def lamps(min_dim):
+    """A bridge with one lamp in the area."""
+    lamp = {"id": "l", "owner": {"rid": "dev"}, "on": {"on": False}, "dimming": {"brightness": 0, **min_dim}}
+    data = {"entertainment_configuration": AREA, "resource/light": lamp, "resource/entertainment": {"id": "ent", "owner": {"rid": "dev"}}}
+    bridge = Bridge()
+    bridge.get = lambda url, **_: answer(data={"data": [next((v for k, v in data.items() if k in url), {"services": []})]})
+    return bridge
+
+
+@pytest.mark.parametrize(("min_dim", "dark", "brightness", "level"), [
+    ({"min_dim_level": 5.0}, "low", 100, 0.05),  # the glow of 3 % is below what this lamp can show
+    ({"min_dim_level": 0.2}, "low", 100, 0.03),
+    ({"min_dim_level": 5.0}, "off", 100, 0),
+    ({"min_dim_level": 5.0}, "low", 0, 0),
+    ({}, "low", 1, 1 / 254),
+])
+def test_the_glow_of_dark_scenes_stays_above_the_lowest_level_of_the_lamp(make, min_dim, dark, brightness, level):
+    black = {side: {i: dict.fromkeys("rgb", 0) for i in pixels} for side, pixels in ring().items()}
+    client = Mock()
+    s = make(lamps(min_dim), Mock(return_value=client), lambda *a, **k: answer(data={"layer1": black}))
+    s.settings.update(dark_content=dark, brightness=brightness, min_brightness=0)
+    s.extra_positions = [(0, 0)]
+    s._orig = {}
+    with patch.object(streamer, "FADE_IN_S", 0.001), patch.object(s, "_restore_lights"):
+        s.start()
+        wait_for(lambda: client.send.call_count > 5 and s.extra_out)
+        sent, extra = client.send.call_args[0][0], max(s.extra_out[0])
+        s.stop(wait=True)
+    assert max(struct.unpack(">HHH", sent[-6:])) / 65535 == pytest.approx(level, abs=0.0002)
+    glow = 0 if dark == "off" else 0.03 * brightness / 100
+    assert extra == pytest.approx(max(glow, streamer.EXTRA_FLOOR) if glow else 0)
+
+
+def test_an_extra_light_with_a_glow_is_not_switched_off():
+    from custom_components.ambilight_hue_stream.manager import extra_command
+
+    settings = {"dark_content": "low"}
+    for kind in ("color", "brightness"):
+        rgb = streamer.keep_lit([0.004, 0.003, 0.002], streamer.EXTRA_FLOOR, settings)
+        assert extra_command({"kind": kind}, rgb)[1] == "turn_on"
+    assert extra_command({"kind": "onoff"}, rgb)[1] == "turn_off"  # it could only show full brightness
+
+
+# ---------------------------------------------------------------- when frames are sent
+@pytest.mark.parametrize("every_ms", [35, 40, 41, 47, 60, 100, 250, 5000])
+def test_new_colors_are_sent_at_once_without_more_frames(monkeypatch, every_ms):
+    """The clock on a simulated time line, with a TV that answers every `every_ms`."""
+    now = [0.0]
+    arrivals = [i * every_ms / 1000 for i in range(1, int(20000 / every_ms))]
+    fresh = Mock()
+
+    def wait(left):
+        end = now[0] + left
+        now[0] = min(end, max(now[0], pending[0])) if pending and pending[0] <= end else end
+        return bool(pending) and pending[0] <= now[0]
+
+    fresh.wait = wait
+    monkeypatch.setattr(streamer, "time", Mock(monotonic=lambda: now[0], sleep=lambda s: now.__setitem__(0, now[0] + s)))
+    clock, pending, delays, sent = streamer._Clock(0.0), list(arrivals), [], []
+    while pending:
+        new = False
+        while pending and pending[0] <= now[0] + 1e-9:
+            delays.append(now[0] - pending.pop(0))
+            new = True
+        sent.append(now[0])
+        clock.sent(now[0], new)
+        clock.wait(fresh)
+    rate = len(sent) / sent[-1]
+    assert 40 <= rate <= 61, rate  # the bridge itself passes on about 25
+    assert max(delays) <= 0.0101 and sum(delays) / len(delays) < 0.004
+    gaps = [b - a for a, b in zip(sent, sent[1:])]
+    assert min(gaps) >= 0.0099 and max(gaps) <= 0.0301
