@@ -350,6 +350,64 @@ def test_the_glow_of_dark_scenes_stays_above_the_lowest_level_of_the_lamp(make, 
     assert extra == pytest.approx(max(glow, streamer.EXTRA_FLOOR) if glow else 0)
 
 
+def off(**more):
+    return {"dark_content": "off", "brightness": 100, "source": "video", **more}
+
+
+def lane_settings(**more):
+    return {**off(), "gain": 2.2, "curve": 0.7, "min_brightness": 0, "smoothing_color": 40, "smoothing_brightness": 90, "saturation": 1.0, **more}
+
+
+@pytest.mark.parametrize("more", [{}, {"smoothing_mode": "native"}, {"saturation": 1.3}])
+def test_a_still_picture_gives_still_lights(more):
+    """The TV's colors go up and down by one of 255, which makes a dimmed lamp tremble."""
+    lane, s, sent = streamer._Lane(), lane_settings(**more), set()
+    for i in range(600):
+        noise = (i // 2 % 3 % 2) * s["saturation"] / 255
+        out = lane.step([[0.2 + noise, 0.1, 0.1 + noise]], i / 50, 0.02, s)[0]
+        if i > 400:
+            sent.add(tuple(int(v * 65535) for v in out))
+    assert len(sent) == 1
+
+
+def test_a_slow_fade_and_black_are_still_followed():
+    lane, s, shown = streamer._Lane(), lane_settings(), []
+    for i in range(400):  # one of 255 less every 80 ms, then black
+        shown.append(max(lane.step([[max(0, 60 - i // 4) / 255] * 3], i / 50, 0.02, s)[0]))
+    assert all(b <= a + 1e-9 for a, b in zip(shown, shown[1:]))
+    assert max(a - b for a, b in zip(shown, shown[1:])) < 0.02  # no visible steps
+    assert shown[-1] < 1e-4
+
+
+def test_with_dark_content_off_a_lamp_gets_black_or_a_level_it_can_show():
+    switch, floor, shown = streamer._Switch(), 0.01, []
+    fade = [i / 1000 for i in range(40, -1, -1)] + [i / 1000 for i in range(41)]
+    for level in fade:
+        out = switch.step(1, [level, level / 2, 0.0], floor, off())
+        assert max(out) == 0 or max(out) >= floor - 1e-9
+        assert out[1] == pytest.approx(out[0] / 2)  # the color stays
+        shown.append(max(out) > 0)
+    assert sum(a != b for a, b in zip(shown, shown[1:])) == 2  # out once, on once
+    went_out, came_on = shown.index(False), 41 + shown[41:].index(True)
+    assert fade[went_out] < 0.005 and fade[came_on] == 0.01
+
+
+def test_a_lamp_does_not_blink_around_its_lowest_level():
+    switch = streamer._Switch()
+    levels = [0.02] + [0.009, 0.0055, 0.0105, 0.006] * 10
+    assert all(max(switch.step(1, [v] * 3, 0.01, off())) > 0 for v in levels)
+    switch.step(1, [0.0] * 3, 0.01, off())
+    assert not any(max(switch.step(1, [v] * 3, 0.01, off())) for v in (0.004, 0.009, 0.006))
+    assert max(switch.step(2, [0.02] * 3, 0.01, off())) == 0.02  # every lamp on its own
+
+
+@pytest.mark.parametrize("settings", [off(brightness=1), off(source="tv_style", brightness=10, tv={"brightness_factor": 0.1})])
+def test_a_lamp_still_comes_on_with_a_very_low_max_brightness(settings):
+    switch = streamer._Switch()
+    switch.step(1, [0.0] * 3, 0.05, settings)
+    assert max(switch.step(1, [0.01] * 3, 0.05, settings)) == pytest.approx(0.05)
+
+
 def test_an_extra_light_with_a_glow_is_not_switched_off():
     from custom_components.ambilight_hue_stream.manager import extra_command
 

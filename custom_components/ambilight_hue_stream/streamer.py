@@ -126,6 +126,32 @@ def keep_lit(rgb: list[float], floor: float, s: dict) -> list[float]:
     return [v * floor / level for v in rgb]
 
 
+class _Switch:
+    """For "Ambilight on dark content" Off: a Hue light gets black, or at least the lowest level it can show.
+
+    Colors below that level make a lamp go out by itself, and some flash blue or green for a moment when they come back.
+    A lamp goes out at a lower level than it comes on, so that it does not blink in scenes around that level.
+    """
+
+    OFF_AT = 0.5  # of the level at which it comes on
+
+    def __init__(self) -> None:
+        self._lit: dict[int, bool] = {}
+
+    def step(self, light: int, rgb: list[float], floor: float, s: dict) -> list[float]:
+        if s["dark_content"] != "off":
+            self._lit.pop(light, None)
+            return keep_lit(rgb, floor, s)
+        level = max(rgb)
+        most = s["brightness"] / 100 * (s["tv"]["brightness_factor"] if s["source"] == "tv_style" else 1)
+        on_at = min(floor, most / 2)  # with a very low max brightness it still has to come on
+        lit = level > 0 and level >= on_at * (self.OFF_AT if self._lit.get(light, True) else 1)
+        self._lit[light] = lit
+        if not lit:
+            return [0.0, 0.0, 0.0]
+        return [v * floor / level for v in rgb] if level < floor else rgb
+
+
 def active_params(s: dict) -> dict:
     """Shaping parameters: from the preset, or emulated from the TV's selected Ambilight style."""
     return s["tv"] if s["source"] == "tv_style" else s
@@ -269,6 +295,18 @@ class _Ramp:
         return self.out
 
 
+# The TV's colors go up and down by one of 255 even in a still picture. A dimmed Hue light trembles with every change.
+NOISE = 1.001 / 255
+
+
+def ignore_noise(held: list[list[float]], targets: list[list[float]], saturation: float) -> list[list[float]]:
+    """The targets, but the ones used before for every light whose color changed no more than the noise. Black counts at once."""
+    if len(held) != len(targets):
+        return targets
+    most = NOISE * max(1.0, saturation)  # more saturation makes the noise stronger too
+    return [h if any(t) and all(abs(a - b) <= most for a, b in zip(h, t)) else t for h, t in zip(held, targets)]
+
+
 class _Lane:
     """Smoothing, tone mapping and the native-delay ramp for one group of lights (the Hue ones, or the non-Hue ones)."""
 
@@ -276,6 +314,7 @@ class _Lane:
         self._n = -1
         self._smoother, self._native, self._ramp = _Smoother(0), _NativeFilter(0), _Ramp(0)
         self._primed = False
+        self._held: list[list[float]] = []
 
     def step(self, targets: list[list[float]], now: float, dt: float, s: dict) -> list[list[float]]:
         """The color each light should show now, from the sampled target colors and the live settings `s`."""
@@ -283,6 +322,7 @@ class _Lane:
         tau_c = max(p["smoothing_color"], 1) / 1000
         tau_l = max(p["smoothing_brightness"], 1) / 1000
         delay = min(1.0, max(0.0, float(s.get("native_delay", 0)) / 100))
+        targets = self._held = ignore_noise(self._held, targets, p.get("saturation", 1.0))
         if len(targets) != self._n:
             self._n, self._primed = len(targets), False
         if s.get("smoothing_mode") == "native" and s["source"] == "video":
@@ -654,7 +694,7 @@ class Streamer:
         _LOGGER.info("Ambilight TV + Hue Sync started (%d channels)", len(chans))
 
         ent_id = cfg["entertainment_id"].encode()
-        hue_lane, extra_lane = _Lane(), _Lane()
+        hue_lane, extra_lane, switch = _Lane(), _Lane(), _Switch()
         seq, last, last_stats = 0, time.monotonic(), time.monotonic()
         t_start = last
         clock = _Clock(last)
@@ -674,7 +714,7 @@ class Streamer:
                 frame_chans, colors = latest["hue"]
                 if colors:
                     cur = [
-                        keep_lit(rgb, max(HUE_FLOOR, self._floors.get(c.get("key", "").split(":")[0], 0)), s)
+                        switch.step(c["id"], rgb, max(HUE_FLOOR, self._floors.get(c.get("key", "").split(":")[0], 0)), s)
                         for rgb, c in zip(hue_lane.step(colors, now, dt, s), frame_chans)
                     ]
                     k = min(1.0, (now - t_start) / FADE_IN_S)

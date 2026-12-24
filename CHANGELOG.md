@@ -5,10 +5,19 @@
 ### Improved: Ambilight on dark content
 
 - With *Low*, *Medium* or *High*, no light is dimmed below what it can show, so that it does not go out on dark scenes. The lowest level of each Hue light is read from the bridge; other lights stay just above the level at which they are switched off. This matters most with a low *Max brightness*. *Off* still turns the lights off.
+- With *Off*, a Hue light now gets either black or a level it can show, nothing in between, and does not blink around that level. Colors too dark for a lamp could make it go out and flash blue or green when it came back.
+
+### Fixed: dimmed lights that tremble in a still picture
+
+- The TV's colors go up and down by the smallest step even when the picture does not move. These changes are now ignored, because some Hue lights tremble with every change when they are dimmed.
 
 ### Improved: quicker lights
 
 - New colors of the TV are sent to the Hue bridge right away instead of with the next regular frame: about 5 ms sooner on average, and 10 ms in the slowest cases (measured with a simulated TV). The bridge does not get more frames than before.
+
+### Fixed: "Allow USB debugging?" could not be answered any more
+
+- The question on the TV goes away when the input is changed, and it came back only minutes later. The panel now tells that the TV waits for an answer, and *Ask again on the TV* shows the question again at once. The TV does not say who is asking, only the fingerprint of a key; the panel shows that fingerprint too, to compare. This is about the TV source sensor (ADB) only.
 
 ## 0.12.0
 
