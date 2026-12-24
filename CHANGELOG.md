@@ -21,6 +21,10 @@
 - New option *Small steps* for each non-Hue color light: changes that are hardly visible are sent too, instead of only steps of about 7 % or more. *Auto* does this for ESPHome lights only, because many Zigbee lights flicker with it. Try *Yes* for another fast light, such as WLED (not tested).
 - An ESPHome light that has an effect called *Smooth* now uses it during the sync by itself.
 
+### Changed: settings of a non-Hue light count for all presets
+
+- Hz, fade, smoothing and the other settings of a non-Hue light (also those found by *Auto-configure*) are now saved for every preset that has the light, not only for the one being edited. Adding the light to another preset fills them in. Which lights a preset has, and their positions, stay separate for each preset. Presets that differ now stay as they are until you change the light's settings.
+
 ### Improved: what the presets do
 
 - The panel now says in a sentence what each built-in preset is for. *TV Ambilight Style* explains that its look is chosen in the Ambilight menu of the TV, and shows which style the TV uses now.

@@ -361,3 +361,11 @@ test("a preset that follows the TV's style shows everything of its own that appl
   assert.deepEqual(fields({ source: "tv_style" }).sort(), ["brightness", "min_brightness", "native_delay"]);
   assert.ok(fields({ source: "video" }).includes("native_delay"));
 });
+
+test("a light added to another preset keeps its settings", () => {
+  const p = open();
+  const known = { entity_id: "light.a", x: -1, z: 0, update_hz: 8, transition: 0.2, max_saturation: null, separate: "on" };
+  p._state = state({ a: preset("A"), b: preset("B", { extra_lights: [known] }) });
+  assert.deepEqual(p._lightSettings("light.a"), { update_hz: 8, transition: 0.2, smoothing: "auto", max_saturation: null, separate: "on", fine_steps: "auto" });
+  assert.equal(p._lightSettings("light.other").update_hz, 5);
+});

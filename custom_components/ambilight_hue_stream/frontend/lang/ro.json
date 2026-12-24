@@ -122,6 +122,7 @@
  "Refresh Hue light positions": "Reîncarcă pozițiile luminilor Hue",
  "Non-Hue lights": "Lumini non-Hue",
  "(regular light commands, ~0.3–0.5 s latency)": "(comenzi obișnuite pentru lumini, latență ~0,3–0,5 s)",
+ "Each preset has its own lights and their positions. The other settings belong to the light and are the same in every preset.": "Fiecare preset are luminile lui și pozițiile lor. Celelalte setări țin de lumină și sunt aceleași în toate preseturile.",
  "Add light": "Adaugă o lumină",
  "Set: {hz} Hz, fade {fade} s, smoothing {smoothing}, max saturation {saturation}. Save to keep it.": "Setat: {hz} Hz, tranziție {fade} s, netezire {smoothing}, saturație maximă {saturation}. Salvează pentru a păstra.",
  "Auto (80 % for this light)": "Automat (80 % pentru această lumină)",

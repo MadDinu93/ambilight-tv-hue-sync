@@ -122,6 +122,7 @@
  "Refresh Hue light positions": "Actualiser les positions des lampes Hue",
  "Non-Hue lights": "Lampes non Hue",
  "(regular light commands, ~0.3–0.5 s latency)": "(commandes de lampe ordinaires, latence ~0,3–0,5 s)",
+ "Each preset has its own lights and their positions. The other settings belong to the light and are the same in every preset.": "Chaque préréglage a ses propres lampes et leurs positions. Les autres réglages appartiennent à la lampe et sont les mêmes dans tous les préréglages.",
  "Add light": "Ajouter une lampe",
  "Set: {hz} Hz, fade {fade} s, smoothing {smoothing}, max saturation {saturation}. Save to keep it.": "Réglé : {hz} Hz, transition {fade} s, lissage {smoothing}, saturation maximale {saturation}. Enregistrez pour conserver.",
  "Auto (80 % for this light)": "Auto (80 % pour cette lampe)",

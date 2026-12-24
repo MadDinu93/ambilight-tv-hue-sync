@@ -55,6 +55,8 @@ FINE_PLATFORMS = ("esphome",)  # they fade every command themselves and do not f
 # An ESPHome light with an effect of this name smooths the colors on the device, so it is used by itself. Only on ESPHome:
 # on cheap RGB controllers "Smooth" is a show that cycles through all colors.
 SMOOTH_EFFECT = "Smooth"
+# What suits a non-Hue light whatever the preset, so it is the same in all of them. Its place on the screen is not.
+EXTRA_LIGHT_OWN = ("update_hz", "transition", "max_saturation", "smoothing", "separate", "fine_steps")
 # Lights that reach Home Assistant over a Zigbee-like mesh: commands are queued and acknowledged one by one, so they do not
 # keep up with more than a few updates per second (measured on IKEA panels via Zigbee2MQTT: 10 Hz builds a backlog).
 MESH_PLATFORMS = ("mqtt", "zha", "deconz", "matter", "tradfri", "zigbee")

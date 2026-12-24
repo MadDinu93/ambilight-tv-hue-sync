@@ -170,7 +170,7 @@ The report in the panel is most useful with a colorful picture on the TV, and he
 ### Non-Hue lights
 
 These lights get ordinary Home Assistant commands a few times per second, so they cannot be as fluid as Hue lights, which are streamed to at 50 Hz.
-Each light has its own settings:
+Each light has its own settings. They are the same in every preset that has the light; which lights a preset has, and where they are on the screen, can differ:
 
 | Setting | What it does |
 |---|---|

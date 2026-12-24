@@ -34,6 +34,7 @@ from .const import (
     EXTRA_FINE_STEPS,
     EXTRA_LIGHT_DEFAULTS,
     EXTRA_LIGHT_MAX_HZ,
+    EXTRA_LIGHT_OWN,
     EXTRA_SEPARATE,
     EXTRA_SMOOTHING,
     INPUT_LEAVE_HDMI_S,
@@ -477,13 +478,49 @@ class Manager:
                 preset_id, n = f"{base}_{n}", n + 1
         clean = _clean_preset(preset, preset_id)
         clean["name"] = unique_name(clean["name"], [p["name"] for pid, p in self.presets.items() if pid != preset_id])
-        self.presets[preset_id] = clean
-        if preset_id == self.active:
+        old, self.presets[preset_id] = self.presets.get(preset_id), clean
+        changed = self._share_light_settings(preset_id, old, preset.get("extra_lights"))
+        if self.active in (preset_id, *changed):
             self._apply_active()
             self._restart_extra()
         self._save()
         self.notify()
         return preset_id
+
+    def _share_light_settings(self, preset_id: str, old: dict | None, sent: list | None) -> list[str]:
+        """Give the lights whose settings were changed in this preset the same settings in the others.
+
+        Only for changed ones: presets saved before this may differ, and moving a slider must not spread that. `share` in
+        what the panel sent marks a light that was just configured by the test. Returns the presets that were changed."""
+
+        def own(light: dict) -> dict:
+            return {key: light.get(key) for key in EXTRA_LIGHT_OWN}
+
+        tested = {x.get("entity_id") for x in sent or [] if isinstance(x, dict) and x.get("share")}
+        others = {pid: p for pid, p in self.presets.items() if pid != preset_id}
+        new: dict[str, dict] = {}
+        for light in self.presets[preset_id]["extra_lights"]:
+            entity_id = light["entity_id"]
+            before = [own(x) for x in (old or {}).get("extra_lights", []) if x["entity_id"] == entity_id]
+            if not before:  # just added here: its settings are news only when no other preset has them
+                before = [own(x) for p in others.values() for x in p["extra_lights"] if x["entity_id"] == entity_id]
+            if entity_id in tested or (old is not None and own(light) not in before):
+                new[entity_id] = own(light)
+        changed = []
+        for pid, p in others.items():
+            lights = [{**x, **new.get(x["entity_id"], {})} for x in p["extra_lights"]]
+            if lights != p["extra_lights"]:
+                p["extra_lights"] = lights  # a new list: the running driver still holds the old one
+                changed.append(pid)
+        return changed
+
+    def _known_light(self, light: dict) -> dict:
+        """An imported light, with the settings it already has in this Home Assistant."""
+        for pid in (self.active, *self.presets):
+            for x in self.presets[pid]["extra_lights"]:
+                if x["entity_id"] == light.get("entity_id"):
+                    return {**light, **{key: x.get(key) for key in EXTRA_LIGHT_OWN}}
+        return light
 
     @callback
     def delete_preset(self, preset_id: str) -> None:
@@ -529,7 +566,7 @@ class Manager:
             if not isinstance(raw, dict):
                 continue
             lights = [x for x in (raw.get("extra_lights") or []) if isinstance(x, dict)]
-            keep = [x for x in lights if self.hass.states.get(str(x.get("entity_id", ""))) is not None]
+            keep = [self._known_light({**x, "share": False}) for x in lights if self.hass.states.get(str(x.get("entity_id", ""))) is not None]
             dropped += len(lights) - len(keep)
             added.append(self.save_preset(None, {**raw, "extra_lights": keep}))
         return {"added": added, "dropped_lights": dropped}

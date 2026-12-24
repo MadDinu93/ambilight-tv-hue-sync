@@ -17,6 +17,7 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.ambilight_hue_stream import areas, websocket
 from custom_components.ambilight_hue_stream.diagnostics import async_get_config_entry_diagnostics
+from custom_components.ambilight_hue_stream.manager import _clean_preset
 
 from .conftest import PKG, make_entry, until
 from .test_logic import ring
@@ -656,3 +657,46 @@ async def test_a_tv_that_was_switched_off_is_no_error(hass, integration):
     s.error = "another problem"
     mgr._tv_switched(False)
     assert mgr.status()["error"] == "another problem" and not mgr.status()["tv_off"]
+
+
+async def test_settings_of_a_light_are_the_same_in_all_presets(hass, integration, services):
+    hass.states.async_set("light.lamp", "on", {"supported_color_modes": ["rgb"]})
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    lamp = {"entity_id": "light.lamp", "update_hz": 5, "transition": 0.3}
+
+    def save(pid, light, **more):
+        return mgr.save_preset(pid, {**(mgr.presets[pid] if pid else {"name": "New"}), **more, "extra_lights": [light] if light else []})
+
+    def hz():
+        return {pid: x["update_hz"] for pid, p in mgr.presets.items() for x in p["extra_lights"]}
+
+    for pid in ("game", "movie"):  # as saved by an earlier version: they differ
+        light = {**lamp, "update_hz": {"game": 10, "movie": 8}[pid]}
+        mgr.presets[pid] = _clean_preset({**mgr.presets[pid], "extra_lights": [light]}, pid)
+    movie = mgr.presets["movie"]["extra_lights"][0]
+    save("movie", movie, brightness=33)
+    assert hz() == {"game": 10, "movie": 8}  # another setting of the preset does not spread them
+    save("movie", {**movie, "x": -1})
+    assert hz() == {"game": 10, "movie": 8} and mgr.presets["game"]["extra_lights"][0]["x"] == 1  # neither does the place
+    save("relax", {**lamp, "update_hz": 8, **{k: movie.get(k) for k in ("transition",)}})
+    before = mgr.presets["game"]["extra_lights"]
+    save("movie", {**movie, "share": True})  # tested, with the same result as before
+    assert hz() == {"game": 8, "movie": 8, "relax": 8}
+    assert before[0]["update_hz"] == 10  # the running driver notices the change by this
+    assert "share" not in mgr.presets["movie"]["extra_lights"][0]
+    save("movie", {**movie, "update_hz": 6, "smoothing": "slow"})
+    assert hz() == {"game": 6, "movie": 6, "relax": 6} and mgr.presets["game"]["extra_lights"][0]["smoothing"] == "slow"
+    save("relax", None)
+    assert hz() == {"game": 6, "movie": 6}  # a light can still be left out of a preset
+    (new,) = mgr.import_presets([{"name": "Shared", "extra_lights": [{**lamp, "update_hz": 2, "x": 0.5, "share": True}]}])["added"]
+    assert hz() == {"game": 6, "movie": 6, new: 6} and mgr.presets[new]["extra_lights"][0]["x"] == 0.5
+
+
+async def test_a_running_light_gets_settings_changed_in_another_preset(hass, integration, services):
+    hass.states.async_set("light.lamp", "on", {"supported_color_modes": ["rgb"]})
+    mgr = await running(hass)
+    await until(lambda: mgr._extra_task)
+    mgr.save_preset("movie", {**mgr.presets["movie"], "extra_lights": [{**LIGHT, "update_hz": 3}]})
+    await until(lambda: mgr._extra_driven and mgr._extra_driven[0]["update_hz"] == 3)

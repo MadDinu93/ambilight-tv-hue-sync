@@ -814,12 +814,14 @@ class AmbilightHuePanel extends HTMLElement {
       <small class="muted" id="huenames"></small>
       <div class="row btns"><button class="ghost" id="refreshpos">${tr("Refresh Hue light positions")}</button></div>
       <div class="sub">${tr("Non-Hue lights")} <span class="muted">${tr("(regular light commands, ~0.3–0.5 s latency)")}</span></div>
+      <small class="muted">${tr("Each preset has its own lights and their positions. The other settings belong to the light and are the same in every preset.")}</small>
       <div id="extras"></div>
       <div class="row btns"><button class="ghost" id="addlight">+ ${tr("Add light")}</button></div>
       <div class="savebar" id="lightsbar"></div>`;
     el.querySelector("#addlight").onclick = () => {
       const lights = this._state.lights || [];
-      this._extras.push({ entity_id: lights[0]?.entity_id || "", x: 1, z: 0, update_hz: 5, transition: 0.3, smoothing: "auto", max_saturation: null, separate: "auto", fine_steps: "auto" });
+      const id = lights[0]?.entity_id || "";
+      this._extras.push({ entity_id: id, x: 1, z: 0, ...this._lightSettings(id) });
       this._selLight = this._extras.length - 1;
       this._renderExtras(); this._renderDiagram(); this._renderLightsBar();
     };
@@ -827,6 +829,14 @@ class AmbilightHuePanel extends HTMLElement {
     this._renderExtras();
     this._renderDiagram();
     this._renderLightsBar();
+  }
+
+  // The settings a light already has in some preset (they are the same in all of them), or the usual ones.
+  _lightSettings(id) {
+    const usual = { update_hz: 5, transition: 0.3, smoothing: "auto", max_saturation: null, separate: "auto", fine_steps: "auto" };
+    const { presets, active } = this._state;
+    const known = [presets[active], ...Object.values(presets)].flatMap((p) => p?.extra_lights || []).find((l) => l.entity_id === id) || {};
+    return Object.fromEntries(Object.entries(usual).map(([k, v]) => [k, known[k] ?? v]));
   }
 
   // Each light has its own test; several can run at the same time.
@@ -843,7 +853,7 @@ class AmbilightHuePanel extends HTMLElement {
     try {
       const r = await this._msg("detect_rate", { entity_id: id });
       const sg = r.suggested;
-      for (const row of this._extras.filter((x) => x.entity_id === id)) Object.assign(row, { update_hz: sg.update_hz, transition: sg.transition, smoothing: sg.smoothing, max_saturation: sg.max_saturation });
+      for (const row of this._extras.filter((x) => x.entity_id === id)) Object.assign(row, { update_hz: sg.update_hz, transition: sg.transition, smoothing: sg.smoothing, max_saturation: sg.max_saturation, share: true });
       const applied = tr("Set: {hz} Hz, fade {fade} s, smoothing {smoothing}, max saturation {saturation}. Save to keep it.", {
         hz: sg.update_hz, fade: sg.transition, smoothing: sg.smoothing === "auto" ? tr("Auto") : tr("Normal"),
         saturation: r.gamut_limited ? tr("Auto (80 % for this light)") : tr("Auto (no limit)") });
@@ -989,7 +999,7 @@ class AmbilightHuePanel extends HTMLElement {
           };
           return;
         }
-        inp.onchange = () => { this._extras[i][f] = f === "entity_id" || f === "smoothing" || f === "separate" || f === "fine_steps" ? inp.value : f === "max_saturation" ? (inp.value === "" ? null : Math.max(40, Math.min(100, Number(inp.value))) / 100) : Number(inp.value); this._renderDiagram(); this._renderLightsBar(); };
+        inp.onchange = () => { this._extras[i][f] = f === "entity_id" || f === "smoothing" || f === "separate" || f === "fine_steps" ? inp.value : f === "max_saturation" ? (inp.value === "" ? null : Math.max(40, Math.min(100, Number(inp.value))) / 100) : Number(inp.value); if (f === "entity_id") { Object.assign(this._extras[i], this._lightSettings(inp.value)); this._renderExtras(); } this._renderDiagram(); this._renderLightsBar(); };
       });
     });
   }
