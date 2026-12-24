@@ -41,6 +41,13 @@ def services(hass):
         yield log
 
 
+def register(hass, platform):
+    """Makes light.lamp an entity of that integration."""
+    hass.states.async_remove("light.lamp")
+    entity = er.async_get(hass).async_get_or_create("light", platform, "1", suggested_object_id="lamp")
+    assert entity.entity_id == "light.lamp"
+
+
 async def running(hass, light=LIGHT, **kwargs):
     entry = make_entry(hass, **kwargs)
     assert await hass.config_entries.async_setup(entry.entry_id)
@@ -101,6 +108,37 @@ async def test_on_off_light_does_not_chatter(hass, integration, services):
         mgr.streamer.extra_out = [[float(i % 2)] * 3]
         await asyncio.sleep(0.1)
     assert len([1 for _, d in services if d.get("entity_id") == "light.plug"]) == 1
+
+
+@pytest.mark.parametrize(
+    ("platform", "choice", "fine"),
+    [("esphome", "auto", True), ("esphome", "off", False), ("mqtt", "auto", False), ("mqtt", "on", True), ("wled", "auto", False)],
+)
+async def test_small_steps_are_sent_to_lights_that_take_them(hass, integration, services, platform, choice, fine):
+    register(hass, platform)
+    hass.states.async_set("light.lamp", "on", {"supported_color_modes": ["rgb"]})
+    mgr = await running(hass, {**LIGHT, "fine_steps": choice, "smoothing": "fast"})
+    await until(lambda: any(s == "turn_on" and "brightness" in d for s, d in services))
+    await asyncio.sleep(0.3)
+    services.clear()
+    mgr.streamer.extra_out = [[0.515, 0.412, 0.309]]  # 3 % brighter, the same color
+    await asyncio.sleep(0.8)
+    assert bool([d for s, d in services if "brightness" in d]) is fine
+    assert not [d for _, d in services if "effect" in d]
+
+
+@pytest.mark.parametrize(
+    ("platform", "saved", "used"),
+    [("esphome", None, "Smooth"), ("esphome", "None", None), ("esphome", "Other", "Other"), ("mqtt", None, None)],
+)
+async def test_smooth_effect_is_used_by_itself(hass, integration, services, platform, saved, used):
+    register(hass, platform)
+    hass.states.async_set("light.lamp", "on", {"supported_color_modes": ["rgb"], "effect_list": ["None", "Smooth"]})
+    await running(hass, {**LIGHT, **({"effect": saved} if saved else {})})
+    await until(lambda: any(s == "turn_on" and "brightness" in d for s, d in services))
+    first = next(d for s, d in services if s == "turn_on" and "brightness" in d)
+    assert first.get("effect") == used
+    assert (first["transition"] == 0) is bool(used)
 
 
 async def test_failing_light_is_quiet(hass, integration, services, caplog):

@@ -790,7 +790,7 @@ class AmbilightHuePanel extends HTMLElement {
       <div class="savebar" id="lightsbar"></div>`;
     el.querySelector("#addlight").onclick = () => {
       const lights = this._state.lights || [];
-      this._extras.push({ entity_id: lights[0]?.entity_id || "", x: 1, z: 0, update_hz: 5, transition: 0.3, smoothing: "auto", max_saturation: null, separate: "auto" });
+      this._extras.push({ entity_id: lights[0]?.entity_id || "", x: 1, z: 0, update_hz: 5, transition: 0.3, smoothing: "auto", max_saturation: null, separate: "auto", fine_steps: "auto" });
       this._selLight = this._extras.length - 1;
       this._renderExtras(); this._renderDiagram(); this._renderLightsBar();
     };
@@ -933,8 +933,9 @@ class AmbilightHuePanel extends HTMLElement {
           <label>${tr("Smoothing")} <select data-f="smoothing">${SMOOTHING_LEVELS.map((o) => `<option value="${o.value}" ${(l.smoothing || "auto") === o.value ? "selected" : ""}>${tr(o.label)}</option>`).join("")}</select></label>
           <label>${tr("Max saturation %")} <input type="number" inputmode="decimal" data-f="max_saturation" min="40" max="100" step="5" placeholder="${tr("Auto")}" value="${l.max_saturation == null ? "" : Math.round(l.max_saturation * 100)}"></label>
           <label>${tr("Separate commands")} <select data-f="separate">${SEPARATE_MODES.map((o) => `<option value="${o.value}" ${(l.separate || "auto") === o.value ? "selected" : ""}>${tr(o.label)}</option>`).join("")}</select></label>
+          <label>${tr("Small steps")} <select data-f="fine_steps">${SEPARATE_MODES.map((o) => `<option value="${o.value}" ${(l.fine_steps || "auto") === o.value ? "selected" : ""}>${tr(o.label)}</option>`).join("")}</select></label>
         </div>
-        <small class="muted">${tr("Max saturation: Auto limits Zigbee-style (xy) lights to 80 %, whose colors would otherwise jump instead of fading; other lights are not limited.")} ${tr("Smoothing: Slow is calmest, with more delay.")} ${tr("Separate commands: sends color and brightness one after the other, for lights that pulse because they can only fade one of them at a time. Auto does this for IKEA lights on Zigbee; try Yes if another light pulses.")}</small>
+        <small class="muted">${tr("Max saturation: Auto limits Zigbee-style (xy) lights to 80 %, whose colors would otherwise jump instead of fading; other lights are not limited.")} ${tr("Smoothing: Slow is calmest, with more delay.")} ${tr("Separate commands: sends color and brightness one after the other, for lights that pulse because they can only fade one of them at a time. Auto does this for IKEA lights on Zigbee; try Yes if another light pulses.")} ${tr("Small steps: also sends changes that are hardly visible, for a smoother look. Auto does this for ESPHome lights; try Yes for another fast light, and No if the light flickers.")}</small>
         <div class="detect">
           <button class="ghost small" data-f="detect" ${this._detect[l.entity_id]?.busy || this._state.running || !l.entity_id ? "disabled" : ""}>${this._detect[l.entity_id]?.busy ? tr("Testing… (up to 30 s)") : tr("Auto-configure")}</button>
           <small class="${this._detect[l.entity_id]?.err ? "err" : "muted"}">${esc(this._detect[l.entity_id]?.msg || (this._state.running ? tr("Stop the sync to test this light.") : tr("Briefly flashes the light, measures how fast it follows and sets Hz, fade and smoothing to match.")))}</small>
@@ -959,7 +960,7 @@ class AmbilightHuePanel extends HTMLElement {
           };
           return;
         }
-        inp.onchange = () => { this._extras[i][f] = f === "entity_id" || f === "smoothing" || f === "separate" ? inp.value : f === "max_saturation" ? (inp.value === "" ? null : Math.max(40, Math.min(100, Number(inp.value))) / 100) : Number(inp.value); this._renderDiagram(); this._renderLightsBar(); };
+        inp.onchange = () => { this._extras[i][f] = f === "entity_id" || f === "smoothing" || f === "separate" || f === "fine_steps" ? inp.value : f === "max_saturation" ? (inp.value === "" ? null : Math.max(40, Math.min(100, Number(inp.value))) / 100) : Number(inp.value); this._renderDiagram(); this._renderLightsBar(); };
       });
     });
   }

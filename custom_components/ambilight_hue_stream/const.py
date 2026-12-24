@@ -49,6 +49,12 @@ EXTRA_LIGHT_DEFAULTS = {"x": 1.0, "z": 0.0, "update_hz": 5.0, "transition": 0.3}
 EXTRA_SMOOTHING = {"auto": None, "fast": 0.1, "normal": 0.3, "slow": 0.8}
 # Whether a non-Hue light gets its color and brightness in separate commands; "auto" = only IKEA lights on Zigbee.
 EXTRA_SEPARATE = ("auto", "on", "off")
+# Whether small changes are sent to a non-Hue color light too, instead of only visible steps; "auto" = lights on FINE_PLATFORMS.
+EXTRA_FINE_STEPS = ("auto", "on", "off")
+FINE_PLATFORMS = ("esphome",)  # they fade every command themselves and do not flicker with many small ones
+# An ESPHome light with an effect of this name smooths the colors on the device, so it is used by itself. Only on ESPHome:
+# on cheap RGB controllers "Smooth" is a show that cycles through all colors.
+SMOOTH_EFFECT = "Smooth"
 # Lights that reach Home Assistant over a Zigbee-like mesh: commands are queued and acknowledged one by one, so they do not
 # keep up with more than a few updates per second (measured on IKEA panels via Zigbee2MQTT: 10 Hz builds a backlog).
 MESH_PLATFORMS = ("mqtt", "zha", "deconz", "matter", "tradfri", "zigbee")

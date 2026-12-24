@@ -15,6 +15,11 @@
 
 - New colors of the TV are sent to the Hue bridge right away instead of with the next regular frame: about 5 ms sooner on average, and 10 ms in the slowest cases (measured with a simulated TV). The bridge does not get more frames than before.
 
+### Improved: smoother non-Hue lights
+
+- New option *Small steps* for each non-Hue color light: changes that are hardly visible are sent too, instead of only steps of about 7 % or more. *Auto* does this for ESPHome lights only, because many Zigbee lights flicker with it. Try *Yes* for another fast light, such as WLED (not tested).
+- An ESPHome light that has an effect called *Smooth* now uses it during the sync by itself.
+
 ### Fixed: "Allow USB debugging?" could not be answered any more
 
 - The question on the TV goes away when the input is changed, and it came back only minutes later. The panel now tells that the TV waits for an answer, and *Ask again on the TV* shows the question again at once. The TV does not say who is asking, only the fingerprint of a key; the panel shows that fingerprint too, to compare. This is about the TV source sensor (ADB) only.

@@ -29,6 +29,8 @@ from .const import (
     DEFAULT_PRESETS,
     DEFAULTS_VERSION,
     DOMAIN,
+    FINE_PLATFORMS,
+    EXTRA_FINE_STEPS,
     EXTRA_LIGHT_DEFAULTS,
     EXTRA_LIGHT_MAX_HZ,
     EXTRA_SEPARATE,
@@ -56,6 +58,7 @@ from .const import (
     TV_MENU_STYLE,
     TV_MENU_VIDEO_STYLE,
     TV_STYLE_DEFAULT,
+    SMOOTH_EFFECT,
     TV_BACKOFF_MAX_S,
     TV_COLOR_SENSOR_S,
     TV_STYLE_POLL_S,
@@ -110,12 +113,13 @@ def light_caps(state, white_only: bool = False) -> dict:
 
 
 def extra_command(
-    caps: dict, rgb: list[float], effect: bool = False, was_on: bool = False
+    caps: dict, rgb: list[float], effect: bool = False, was_on: bool = False, fine: bool = False
 ) -> tuple[tuple, str, dict]:
     """(change key, light service, service data) that shows `rgb` (0..1, brightness applied) on such a light.
 
     The key only changes when the eye would notice, so that the lights are not sent a command for every frame.
     `was_on`: whether a plain on/off light is on now (it switches off at a lower level than it switches on).
+    `fine`: small changes count too.
     """
     level = max(rgb)
     bri = round(level * 255)
@@ -126,7 +130,7 @@ def extra_command(
     if kind == "color":
         color = tuple(round(v / level * 255) for v in rgb) if level > 1e-3 else (255, 255, 255)
         # a light that smooths on its own (an effect) wants fine steps
-        key = (bri, tuple(c // 2 for c in color)) if effect else (bri // 4, tuple(c // 8 for c in color))
+        key = (bri, tuple(c // 2 for c in color)) if effect or fine else (bri // 4, tuple(c // 8 for c in color))
         data: dict = {"rgb_color": list(color), "brightness": max(1, bri)}
     elif kind == "color_temp":
         # Cooler (bluer) colors map to a higher temperature, warmer (redder) ones to a lower temperature.
@@ -290,7 +294,8 @@ def _clean_preset(raw: dict, name_fallback: str) -> dict:
         smoothing = str(light.get("smoothing") or "auto")
         item["smoothing"] = smoothing if smoothing in EXTRA_SMOOTHING else "auto"
         item["separate"] = light.get("separate") if light.get("separate") in EXTRA_SEPARATE else "auto"
-        effect = str(light.get("effect") or "").strip()
+        item["fine_steps"] = light.get("fine_steps") if light.get("fine_steps") in EXTRA_FINE_STEPS else "auto"
+        effect = str(light.get("effect") or "").strip()  # not in the panel; "None" = do not use SMOOTH_EFFECT
         if effect:
             item["effect"] = effect
         lights.append(item)
@@ -1015,6 +1020,8 @@ class Manager:
         sent_vals: list[tuple | None] = [None] * len(lights)  # (brightness, rgb) of the last color command
         switched = [-1e9] * len(lights)  # when a plain on/off light last switched
         split = [c["kind"] != "onoff" and self._sends_separately(light) for light, c in zip(lights, caps)]
+        effects = [self._effect(light) if c["kind"] == "color" else None for light, c in zip(lights, caps)]
+        fine = [self._takes_fine_steps(light) for light in lights]
         split_last: list[dict | None] = [None] * len(lights)  # what a split light was last sent
         split_call: list[asyncio.Task | None] = [None] * len(lights)
         last = time.monotonic()
@@ -1037,12 +1044,12 @@ class Manager:
                 if now < next_due[j]:
                     continue
                 next_due[j] = now + 1 / light["update_hz"]
-                effect = light.get("effect") if kind == "color" else None
+                effect = effects[j]
                 rgb = smooth[j]
                 if kind == "color":
                     rgb = limit_saturation(rgb, light.get("max_saturation") or caps[j]["gamut_sat"])
                 was_on = kind == "onoff" and sent[j] == (True,)
-                key, service, fields = extra_command(caps[j], rgb, bool(effect), was_on)
+                key, service, fields = extra_command(caps[j], rgb, bool(effect), was_on, fine[j])
                 if kind == "onoff" and key != sent[j]:
                     if now - switched[j] < ONOFF_MIN_S:
                         continue
@@ -1079,7 +1086,7 @@ class Manager:
                 split_last[j] = None  # off (or an effect): the next update has to switch it on again
                 if key == sent[j]:
                     continue
-                if kind == "color" and service == "turn_on" and not effect and sent_vals[j] is not None:
+                if kind == "color" and service == "turn_on" and not effect and not fine[j] and sent_vals[j] is not None:
                     # Color lights (Zigbee ones above all) flicker when they get many small steps: each command makes
                     # them pulse. Only send once brightness or color moved by a visible amount.
                     if not _worth_sending(sent_vals[j], fields):
@@ -1133,6 +1140,22 @@ class Manager:
             _LOGGER.debug("Could not read the Matter device type of %s: %s", entity_id, exc)
             return False
         return MATTER_COLOR_TEMP_LIGHT in types and MATTER_COLOR_LIGHT not in types
+
+    def _platform(self, entity_id: str) -> str | None:
+        entry = er.async_get(self.hass).async_get(entity_id)
+        return entry.platform if entry else None
+
+    def _takes_fine_steps(self, light: dict) -> bool:
+        choice = light.get("fine_steps", "auto")
+        return choice == "on" or (choice != "off" and self._platform(light["entity_id"]) in FINE_PLATFORMS)
+
+    def _effect(self, light: dict) -> str | None:
+        """The effect a color light runs during the sync: the one saved for it, or else SMOOTH_EFFECT if it has that."""
+        if saved := light.get("effect"):
+            return None if saved.lower() == "none" else saved
+        state = self.hass.states.get(light["entity_id"])
+        known = (state.attributes.get("effect_list") if state else None) or []
+        return SMOOTH_EFFECT if SMOOTH_EFFECT in known and self._platform(light["entity_id"]) == "esphome" else None
 
     def _sends_separately(self, light: dict) -> bool:
         choice = light.get("separate", "auto")
