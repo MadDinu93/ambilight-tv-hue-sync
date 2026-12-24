@@ -3,21 +3,30 @@
     "step": {
       "user": {
         "title": "Ambilight TV + Hue Sync",
-        "description": "Choose the Philips TV and the Hue bridge to use. Devices found on your network (switch the TV on first):\n\n**TVs**\n\n{tv_table}\n\n**Hue bridges**\n\n{bridge_table}\n\nPick one below, or type an address (a typed address overrides the selection). Android / Google TVs are supported; TitanOS TVs are untested. After you submit, a PIN appears on the TV.",
+        "description": "Choose the Philips TV and the Hue bridge to use. Devices found on your network (switch the TV on first):\n\n**TVs**\n\n{tv_table}\n\n**Hue bridges**\n\n{bridge_table}\n\nPick one below, or type an address if it is not in the list. Android / Google TVs are tested; Titan OS and older TVs are experimental. After you submit, most TVs show a PIN; leave the TV switched on meanwhile.",
         "data": {
           "tv_choice": "TV",
-          "tv_host": "TV IP address (optional, overrides the selection)",
+          "tv_host": "TV IP address (only if it is not in the list)",
           "hue_choice": "Hue bridge",
-          "hue_host": "Hue bridge IP address (optional, overrides the selection)",
+          "hue_host": "Hue bridge IP address (only if it is not in the list)",
           "adb_source": "TV source sensor via ADB (the TV asks once to allow debugging)",
-          "rescan": "Scan the network again (tick it and submit)"
+          "rescan": "Scan the network again (tick it and submit)",
+          "report": "Show a report about this TV that you can send us (tick it and submit; nothing is sent by itself)"
         }
       },
       "tv_pin": {
         "title": "TV pairing",
         "description": "Enter the PIN shown on the TV.",
         "data": {
-          "pin": "PIN"
+          "pin": "PIN",
+          "report": "Show a report about this TV that you can send us (tick it and submit; nothing is sent by itself)"
+        }
+      },
+      "setup_report": {
+        "title": "Report about your TV",
+        "description": "This is what the TV answered. You can [open it as a new issue on GitHub]({link}) (needs an account, and the issue is public), or copy the text below and send it in another way. Nothing is sent by itself.\n\n**In the report:** where the setup stopped and what the pairing said, the TV's model and system, what it answered to each request, and the versions of the integration and Home Assistant.\n\n**Never in the report:** passwords, PIN, keys, IP addresses, serial numbers and names.\n\nSubmit only takes you back to the setup, it does not send the report.",
+        "data": {
+          "report_text": "Report"
         }
       },
       "hue_link": {
@@ -32,6 +41,13 @@
         "description": "Choose the entertainment area with the Hue lights for this TV. An area with a TV after its name is already used by that TV.",
         "data": {
           "entertainment_id": "Entertainment area"
+        }
+      },
+      "experimental": {
+        "title": "One more thing about your TV",
+        "description": "Almost done: submit this screen to finish the setup. Support for this kind of TV is **experimental**: Titan OS and older TVs could not be tested by us, so your experience helps.\n\n**Color check, just now**\n\n{details}\n\nFor a useful check, put a colorful picture on the TV. If something behaves oddly, or if everything works well, please tell us: open *Ambilight TV + Hue Sync* in the sidebar, open *Report about your TV* and choose *Create the report*.\n\n**In the report:** the TV's model and system, its Ambilight mode, its colors and speed, a connection test, the settings and last error of the sync, the number of lights, the bridge model, and the versions of the integration and Home Assistant.\n\n**Never in the report:** passwords, PIN, keys, IP addresses, serial numbers, and the names of your TV, lights or bridge. You see the whole text first, and nothing is sent by itself.",
+        "data": {
+          "check_again": "Check the colors again (tick it and submit)"
         }
       },
       "reauth": {
@@ -89,19 +105,25 @@
       "press_button": "{image}\n\nPress the round link button on top of the Hue bridge. This continues by itself once the button is pressed (waiting up to 2 minutes)."
     },
     "error": {
-      "tv_unreachable": "Could not reach the TV or start pairing.",
-      "bad_pin": "Pairing failed (wrong or expired PIN). Enter the new PIN the TV shows now.",
-      "hue_unreachable": "Could not reach the Hue bridge.",
-      "link_button": "The link button was not pressed in time.",
+      "bad_pin": "Pairing failed (wrong or expired PIN). Enter the PIN the TV shows now; it may be a new one.",
+      "hue_unreachable": "The Hue bridge does not answer. Check that it has power and a network cable, and that its address is right.",
+      "link_button": "The link button was not pressed in time. Submit, then press the round button on top of the bridge once.",
       "no_tv": "Choose a TV from the list or type its IP address.",
       "no_bridge": "Choose a Hue bridge from the list or type its IP address.",
-      "tv_not_found": "No compatible Philips TV answers at this address. Switch the TV on and check the address.",
-      "bridge_not_found": "No compatible Hue bridge answers at this address.",
-      "area_in_use": "This entertainment area is already used by another entry."
+      "bridge_not_found": "No Hue bridge answers at this address. Check that it has power and a network cable, and look up its address in the Hue app.",
+      "area_in_use": "This entertainment area is already used by another entry.",
+      "tv_not_compatible": "This Philips TV does not offer its Ambilight colors to other devices, so it cannot be used.",
+      "only_black": "The TV answers, but without any color. Put a colorful picture on the TV, make sure Ambilight is on and check again. You can also finish and try later.",
+      "no_colors": "The TV did not give its colors. Check again, or finish and send the report from the panel so that we can look into it.",
+      "tv_silent": "Nothing answers at this TV address. Switch the TV on (not just standby), check the address in the TV's network settings, and make sure the TV and Home Assistant are on the same network.",
+      "not_a_tv": "A device is at this address, but it does not answer like a Philips Ambilight TV. Check the address. If it is your TV, switch it fully on and try again.",
+      "pair_failed": "The TV answers, but the pairing did not work. Unplug the TV for a minute, switch it on again and retry.",
+      "bridge_too_old": "This Hue bridge has no entertainment streaming. A Hue Bridge v2 (square) or Bridge Pro is needed.",
+      "no_areas": "The bridge has no entertainment area yet. Create one in the Hue app (Settings, Entertainment areas), add your lights to it, then submit to look again.",
+      "pair_busy": "The TV is still busy with an earlier pairing and shows its PIN. Close that message on the TV, or wait until it disappears, then submit again."
     },
     "abort": {
       "already_configured": "This entertainment area is already configured.",
-      "no_areas": "The bridge has no entertainment areas. Create one in the Hue app first.",
       "reauth_successful": "The pairing was renewed.",
       "reconfigure_successful": "The settings were updated."
     }

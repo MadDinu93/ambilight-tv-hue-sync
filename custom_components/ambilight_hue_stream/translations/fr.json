@@ -3,21 +3,30 @@
     "step": {
       "user": {
         "title": "Ambilight TV + Hue Sync",
-        "description": "Choisissez le téléviseur Philips et le pont Hue à utiliser. Appareils trouvés sur votre réseau (allumez d'abord le téléviseur) :\n\n**Téléviseurs**\n\n{tv_table}\n\n**Ponts Hue**\n\n{bridge_table}\n\nChoisissez-en un ci-dessous ou saisissez une adresse (une adresse saisie remplace la sélection). Les téléviseurs Android / Google TV sont pris en charge ; les téléviseurs TitanOS n'ont pas été testés. Après l'envoi, un code PIN s'affiche sur le téléviseur.",
+        "description": "Choisissez le téléviseur Philips et le pont Hue à utiliser. Appareils trouvés sur votre réseau (allumez d'abord le téléviseur) :\n\n**Téléviseurs**\n\n{tv_table}\n\n**Ponts Hue**\n\n{bridge_table}\n\nChoisissez-en un ci-dessous ou saisissez une adresse si l'appareil n'est pas dans la liste. Les téléviseurs Android / Google TV sont testés ; les modèles Titan OS et les modèles plus anciens sont expérimentaux. Après l'envoi, la plupart des téléviseurs affichent un code PIN ; laissez le téléviseur allumé pendant ce temps.",
         "data": {
           "tv_choice": "Téléviseur",
-          "tv_host": "Adresse IP du téléviseur (facultatif, remplace la sélection)",
+          "tv_host": "Adresse IP du téléviseur (seulement s'il n'est pas dans la liste)",
           "hue_choice": "Pont Hue",
-          "hue_host": "Adresse IP du pont Hue (facultatif, remplace la sélection)",
+          "hue_host": "Adresse IP du pont Hue (seulement s'il n'est pas dans la liste)",
           "adb_source": "Capteur de la source TV via ADB (le téléviseur demande une fois l'autorisation de débogage)",
-          "rescan": "Analyser à nouveau le réseau (cochez puis envoyez)"
+          "rescan": "Analyser à nouveau le réseau (cochez puis envoyez)",
+          "report": "Afficher un rapport sur ce téléviseur que vous pourrez nous envoyer (cochez puis validez ; rien n'est envoyé automatiquement)"
         }
       },
       "tv_pin": {
         "title": "Association avec le téléviseur",
         "description": "Saisissez le code PIN affiché sur le téléviseur.",
         "data": {
-          "pin": "PIN"
+          "pin": "PIN",
+          "report": "Afficher un rapport sur ce téléviseur que vous pourrez nous envoyer (cochez puis validez ; rien n'est envoyé automatiquement)"
+        }
+      },
+      "setup_report": {
+        "title": "Rapport sur votre téléviseur",
+        "description": "Voici ce que le téléviseur a répondu. Vous pouvez [l'ouvrir comme nouvelle issue sur GitHub]({link}) (un compte est nécessaire et l'issue est publique), ou copier le texte ci-dessous et l'envoyer autrement. Rien n'est envoyé automatiquement.\n\n**Dans le rapport :** l'étape où la configuration s'est arrêtée et le résultat de l'association, le modèle et le système du téléviseur, sa réponse à chaque requête, ainsi que les versions de l'intégration et de Home Assistant.\n\n**Jamais dans le rapport :** mots de passe, code PIN, clés, adresses IP, numéros de série et noms.\n\nValider vous ramène seulement à la configuration, le rapport n'est pas envoyé.",
+        "data": {
+          "report_text": "Rapport"
         }
       },
       "hue_link": {
@@ -32,6 +41,13 @@
         "description": "Choisissez la zone de divertissement avec les lampes Hue de ce téléviseur. Une zone suivie du nom d'un téléviseur est déjà utilisée par celui-ci.",
         "data": {
           "entertainment_id": "Zone de divertissement"
+        }
+      },
+      "experimental": {
+        "title": "Encore un mot sur votre téléviseur",
+        "description": "Presque terminé : validez cet écran pour finir la configuration. La prise en charge de ce type de téléviseur est **expérimentale** : nous n'avons pas pu tester les modèles Titan OS ni les modèles plus anciens, votre expérience nous est donc utile.\n\n**Vérification des couleurs, à l'instant**\n\n{details}\n\nPour une vérification utile, affichez une image colorée sur le téléviseur. Si quelque chose se comporte bizarrement, ou si tout fonctionne bien, dites-le-nous : ouvrez *Ambilight TV + Hue Sync* dans la barre latérale, ouvrez *Rapport sur votre téléviseur* et choisissez *Créer le rapport*.\n\n**Dans le rapport :** le modèle et le système du téléviseur, son mode Ambilight, ses couleurs et sa vitesse, un test de connexion, les réglages et la dernière erreur de la synchronisation, le nombre de lampes, le modèle du pont, ainsi que les versions de l'intégration et de Home Assistant.\n\n**Jamais dans le rapport :** mots de passe, code PIN, clés, adresses IP, numéros de série et noms du téléviseur, des lampes ou du pont. Vous voyez d'abord tout le texte, et rien n'est envoyé automatiquement.",
+        "data": {
+          "check_again": "Vérifier à nouveau les couleurs (cochez et envoyez)"
         }
       },
       "reauth": {
@@ -89,19 +105,25 @@
       "press_button": "{image}\n\nAppuyez sur le bouton rond du pont Hue. La configuration continue ensuite toute seule (attente de 2 minutes maximum)."
     },
     "error": {
-      "tv_unreachable": "Impossible de joindre le téléviseur ou de lancer l'association.",
-      "bad_pin": "Échec de l'association (PIN erroné ou expiré). Saisissez le nouveau PIN affiché maintenant sur le téléviseur.",
-      "hue_unreachable": "Impossible de joindre le pont Hue.",
-      "link_button": "Le bouton du pont n'a pas été pressé à temps.",
+      "bad_pin": "Échec de l'association (PIN erroné ou expiré). Saisissez le PIN affiché maintenant sur le téléviseur ; il peut être nouveau.",
+      "hue_unreachable": "Le pont Hue ne répond pas. Vérifiez qu'il est alimenté, relié au réseau par câble et que son adresse est correcte.",
+      "link_button": "Le bouton du pont n'a pas été pressé à temps. Validez, puis appuyez une fois sur le bouton rond du pont.",
       "no_tv": "Choisissez un téléviseur dans la liste ou saisissez son adresse IP.",
       "no_bridge": "Choisissez un pont Hue dans la liste ou saisissez son adresse IP.",
-      "tv_not_found": "Aucun téléviseur Philips compatible ne répond à cette adresse. Allumez le téléviseur et vérifiez l'adresse.",
-      "bridge_not_found": "Aucun pont Hue compatible ne répond à cette adresse.",
-      "area_in_use": "Cette zone de divertissement est déjà utilisée par une autre entrée."
+      "bridge_not_found": "Aucun pont Hue ne répond à cette adresse. Vérifiez qu'il est alimenté et relié au réseau par câble, et cherchez son adresse dans l'application Hue.",
+      "area_in_use": "Cette zone de divertissement est déjà utilisée par une autre entrée.",
+      "tv_not_compatible": "Ce téléviseur Philips ne communique pas ses couleurs Ambilight aux autres appareils ; il ne peut donc pas être utilisé.",
+      "only_black": "Le téléviseur répond, mais sans aucune couleur. Affichez une image colorée, assurez-vous qu'Ambilight est activé et vérifiez à nouveau. Vous pouvez aussi terminer et réessayer plus tard.",
+      "no_colors": "Le téléviseur n'a pas donné ses couleurs. Vérifiez à nouveau, ou terminez et envoyez le rapport depuis le panneau pour que nous puissions l'examiner.",
+      "tv_silent": "Rien ne répond à cette adresse du téléviseur. Allumez le téléviseur (pas seulement en veille), vérifiez l'adresse dans ses paramètres réseau et assurez-vous que le téléviseur et Home Assistant sont sur le même réseau.",
+      "not_a_tv": "Un appareil se trouve à cette adresse, mais il ne répond pas comme un téléviseur Philips Ambilight. Vérifiez l'adresse. Si c'est bien votre téléviseur, allumez-le complètement et réessayez.",
+      "pair_failed": "Le téléviseur répond, mais l'association n'a pas fonctionné. Débranchez le téléviseur pendant une minute, rallumez-le et réessayez.",
+      "bridge_too_old": "Ce pont Hue ne prend pas en charge le streaming de divertissement. Il faut un Hue Bridge v2 (carré) ou un Bridge Pro.",
+      "no_areas": "Le pont n'a pas encore de zone de divertissement. Créez-en une dans l'application Hue (Paramètres, Zones de divertissement), ajoutez-y vos lampes, puis validez pour vérifier à nouveau.",
+      "pair_busy": "Le téléviseur est encore occupé par une association précédente et affiche son PIN. Fermez ce message sur le téléviseur ou attendez qu'il disparaisse, puis validez à nouveau."
     },
     "abort": {
       "already_configured": "Cette zone de divertissement est déjà configurée.",
-      "no_areas": "Le pont n'a aucune zone de divertissement. Créez-en une d'abord dans l'application Hue.",
       "reauth_successful": "L'association a été renouvelée.",
       "reconfigure_successful": "Les paramètres ont été mis à jour."
     }

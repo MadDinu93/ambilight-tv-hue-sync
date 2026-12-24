@@ -3,21 +3,30 @@
     "step": {
       "user": {
         "title": "Ambilight TV + Hue Sync",
-        "description": "Kies de Philips-tv en de Hue Bridge die je wilt gebruiken. Apparaten die in je netwerk zijn gevonden (zet de tv eerst aan):\n\n**Tv's**\n\n{tv_table}\n\n**Hue Bridges**\n\n{bridge_table}\n\nKies hieronder een apparaat of typ een adres (een getypt adres gaat voor op de selectie). Android- / Google TV-modellen worden ondersteund; TitanOS-tv's zijn niet getest. Na het verzenden verschijnt er een pincode op de tv.",
+        "description": "Kies de Philips-tv en de Hue Bridge die je wilt gebruiken. Apparaten die in je netwerk zijn gevonden (zet de tv eerst aan):\n\n**Tv's**\n\n{tv_table}\n\n**Hue Bridges**\n\n{bridge_table}\n\nKies hieronder een apparaat of typ een adres als het niet in de lijst staat. Android- / Google TV-modellen zijn getest; tv's met Titan OS en oudere tv's zijn experimenteel. Na het verzenden tonen de meeste tv's een pincode; laat de tv intussen aan staan.",
         "data": {
           "tv_choice": "Tv",
-          "tv_host": "IP-adres van de tv (optioneel, gaat voor op de selectie)",
+          "tv_host": "IP-adres van de tv (alleen als het niet in de lijst staat)",
           "hue_choice": "Hue Bridge",
-          "hue_host": "IP-adres van de Hue Bridge (optioneel, gaat voor op de selectie)",
+          "hue_host": "IP-adres van de Hue Bridge (alleen als het niet in de lijst staat)",
           "adb_source": "Sensor voor de tv-bron via ADB (de tv vraagt één keer toestemming voor foutopsporing)",
-          "rescan": "Netwerk opnieuw scannen (aanvinken en verzenden)"
+          "rescan": "Netwerk opnieuw scannen (aanvinken en verzenden)",
+          "report": "Een rapport over deze tv tonen dat je ons kunt sturen (aanvinken en verzenden; er wordt niets vanzelf verstuurd)"
         }
       },
       "tv_pin": {
         "title": "Koppelen met de tv",
         "description": "Voer de pincode in die op de tv wordt getoond.",
         "data": {
-          "pin": "Pincode"
+          "pin": "Pincode",
+          "report": "Een rapport over deze tv tonen dat je ons kunt sturen (aanvinken en verzenden; er wordt niets vanzelf verstuurd)"
+        }
+      },
+      "setup_report": {
+        "title": "Rapport over je tv",
+        "description": "Dit heeft de tv geantwoord. Je kunt het [als nieuw issue op GitHub openen]({link}) (daarvoor is een account nodig en het issue is openbaar), of de tekst hieronder kopiëren en anders versturen. Er wordt niets vanzelf verstuurd.\n\n**In het rapport:** waar de installatie stopte en wat het koppelen opleverde, het model en systeem van de tv, zijn antwoord op elk verzoek, en de versies van de integratie en Home Assistant.\n\n**Nooit in het rapport:** wachtwoorden, pincode, sleutels, IP-adressen, serienummers en namen.\n\nVerzenden brengt je alleen terug naar de installatie, het rapport wordt niet verstuurd.",
+        "data": {
+          "report_text": "Rapport"
         }
       },
       "hue_link": {
@@ -32,6 +41,13 @@
         "description": "Kies de entertainmentzone met de Hue-lampen voor deze tv. Een zone met een tv achter de naam wordt al door die tv gebruikt.",
         "data": {
           "entertainment_id": "Entertainmentzone"
+        }
+      },
+      "experimental": {
+        "title": "Nog iets over je tv",
+        "description": "Bijna klaar: verzend dit scherm om de installatie af te ronden. De ondersteuning voor dit soort tv is **experimenteel**: Titan OS en oudere tv's konden we niet testen, dus jouw ervaring helpt.\n\n**Kleurcontrole, zojuist**\n\n{details}\n\nZet voor een zinvolle controle een kleurrijk beeld op de tv. Gedraagt iets zich vreemd, of werkt alles juist goed? Laat het ons weten: open *Ambilight TV + Hue Sync* in de zijbalk, open *Rapport over je tv* en kies *Rapport maken*.\n\n**In het rapport:** het model en systeem van de tv, zijn Ambilight-modus, zijn kleuren en snelheid, een verbindingstest, de instellingen en laatste fout van de synchronisatie, het aantal lampen, het model van de bridge, en de versies van de integratie en Home Assistant.\n\n**Nooit in het rapport:** wachtwoorden, pincode, sleutels, IP-adressen, serienummers en de namen van je tv, lampen of bridge. Je ziet eerst de hele tekst en er wordt niets vanzelf verstuurd.",
+        "data": {
+          "check_again": "Controleer de kleuren opnieuw (vink aan en verzend)"
         }
       },
       "reauth": {
@@ -89,19 +105,25 @@
       "press_button": "{image}\n\nDruk op de ronde linkknop van de Hue Bridge. Daarna gaat het vanzelf verder (wacht maximaal 2 minuten)."
     },
     "error": {
-      "tv_unreachable": "De tv is niet bereikbaar of het koppelen kon niet starten.",
-      "bad_pin": "Koppelen mislukt (verkeerde of verlopen pincode). Voer de nieuwe pincode in die de tv nu toont.",
-      "hue_unreachable": "De Hue Bridge is niet bereikbaar.",
-      "link_button": "De linkknop is niet op tijd ingedrukt.",
+      "bad_pin": "Koppelen mislukt (verkeerde of verlopen pincode). Voer de pincode in die de tv nu toont; het kan een nieuwe zijn.",
+      "hue_unreachable": "De Hue Bridge antwoordt niet. Controleer of hij stroom en een netwerkkabel heeft en of het adres klopt.",
+      "link_button": "De linkknop is niet op tijd ingedrukt. Verzend en druk daarna één keer op de ronde knop op de bridge.",
       "no_tv": "Kies een tv uit de lijst of typ het IP-adres.",
       "no_bridge": "Kies een Hue Bridge uit de lijst of typ het IP-adres.",
-      "tv_not_found": "Op dit adres antwoordt geen compatibele Philips-tv. Zet de tv aan en controleer het adres.",
-      "bridge_not_found": "Op dit adres antwoordt geen compatibele Hue Bridge.",
-      "area_in_use": "Deze entertainmentzone wordt al door een andere vermelding gebruikt."
+      "bridge_not_found": "Op dit adres antwoordt geen Hue Bridge. Controleer of hij stroom en een netwerkkabel heeft en zoek het adres op in de Hue-app.",
+      "area_in_use": "Deze entertainmentzone wordt al door een andere vermelding gebruikt.",
+      "tv_not_compatible": "Deze Philips-tv geeft zijn Ambilight-kleuren niet door aan andere apparaten en kan dus niet worden gebruikt.",
+      "only_black": "De tv antwoordt, maar zonder enige kleur. Zet een kleurrijk beeld op de tv, controleer of Ambilight aan staat en probeer het opnieuw. Je kunt ook afronden en het later proberen.",
+      "no_colors": "De tv gaf zijn kleuren niet door. Controleer opnieuw, of rond af en verstuur het rapport vanuit het paneel, zodat we het kunnen bekijken.",
+      "tv_silent": "Op dit adres van de tv antwoordt niets. Zet de tv aan (niet alleen stand-by), controleer het adres in de netwerkinstellingen van de tv en zorg dat de tv en Home Assistant in hetzelfde netwerk zitten.",
+      "not_a_tv": "Op dit adres zit een apparaat, maar het antwoordt niet als een Philips Ambilight-tv. Controleer het adres. Is het wel je tv, zet hem dan helemaal aan en probeer het opnieuw.",
+      "pair_failed": "De tv antwoordt, maar het koppelen is niet gelukt. Haal de stekker van de tv er een minuut uit, zet hem weer aan en probeer het opnieuw.",
+      "bridge_too_old": "Deze Hue Bridge ondersteunt geen entertainment-streaming. Er is een Hue Bridge v2 (vierkant) of Bridge Pro nodig.",
+      "no_areas": "De bridge heeft nog geen entertainmentzone. Maak er een in de Hue-app (Instellingen, Entertainmentzones), voeg je lampen toe en verzend om opnieuw te kijken.",
+      "pair_busy": "De tv is nog bezig met een eerdere koppeling en toont die pincode. Sluit die melding op de tv of wacht tot ze verdwijnt, en verzend dan opnieuw."
     },
     "abort": {
       "already_configured": "Deze entertainmentzone is al ingesteld.",
-      "no_areas": "De bridge heeft geen entertainmentzones. Maak er eerst een in de Hue-app.",
       "reauth_successful": "De koppeling is vernieuwd.",
       "reconfigure_successful": "De instellingen zijn bijgewerkt."
     }

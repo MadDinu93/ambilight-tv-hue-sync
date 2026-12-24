@@ -55,6 +55,7 @@ async def async_get_config_entry_diagnostics(hass: HomeAssistant, entry: ConfigE
             "error": _scrub(streamer.error, entry.data),
             "stats": streamer.stats,
             "tv_online": mgr.tv_online,
+            "tv_color_source": streamer.tv.source,
             "tv_source": mgr.adb.source if mgr.adb else None,
             "active_preset": mgr.active,
             "hue_certificate_pinned": bool(entry.data.get(CONF_HUE_CERT)),

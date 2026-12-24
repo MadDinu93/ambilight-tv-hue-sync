@@ -19,7 +19,7 @@ That removes the ~1 s lag of REST-based setups, which are limited by the bridge 
 - Tone controls: gain, curve, min/max brightness, saturation, "Ambilight on dark content" (Off / Low / Medium / High).
 - **Smoothing** with separate time constants for colour and brightness, or an experimental filter that mimics the TV's own.
 - **Native preset**: reproduces the look of the TV's built-in Ambilight+Hue, including an adjustable "native delay" that emulates its slower, REST-like behaviour.
-- **TV Ambilight Style** preset: follows the style selected on the TV (Standard, Cinema, Sports, Game), its Ambilight brightness and saturation.
+- **TV Ambilight Style** preset: follows the style selected on the TV (Standard, Cinema, Sports, Game), its Ambilight brightness and saturation, with an optional delay.
 - Optional **non-Hue lights** per preset (any `light.*` entity), driven with a rate-limited `light.turn_on` and restored to their previous state when the stream stops. Lights that cannot show colour are supported too: white-temperature lights follow the warmth of the scene, brightness-only lights its brightness, and plain on/off lights switch on bright scenes (at most once every 3 seconds).
 - **Optional automatic start and stop** (off by default): start when the TV turns on, or only while it shows an HDMI input, and stop on standby. You can also choose a **preset for each TV input** (HDMI 1 to 4, apps, other). Both are in the panel under *Automatic start*, and in *Configure* on the integration (the input is read over ADB).
 - **Presets can be shared**: export one preset or all of them as a JSON file in the panel, and import a file from someone else (imports never overwrite, and lights that do not exist in your Home Assistant are left out).
@@ -29,6 +29,7 @@ That removes the ~1 s lag of REST-based setups, which are limited by the bridge 
 - **More than one TV**: each TV drives its own entertainment area; you add TVs, choose their areas and switch between them in the same panel.
 - Everything, including the panel, in English, Romanian, German, Dutch, French and Spanish.
 - A built-in **connection test** (ping the TV, time the Ambilight request, probe the Hue bridge) that shows what delay to expect from your network.
+- **Help when something does not work**: the setup says what is wrong and what to try, and a [report about your TV](#report-about-your-tv) without personal data can be copied or opened as an issue on GitHub.
 - Services for automations: `activate_preset`, `start`, `stop` and `set_preset_value` (see below).
 
 ## Screenshots
@@ -59,13 +60,12 @@ Automatic start, and a preset per TV input:
 
 - A **Philips Ambilight TV running Android / Google TV** that exposes the JointSpace API over HTTPS on port 1926 (`/6/ambilight/measured`).
   Developed and tested **only** on a 2024 Philips Google TV (TA5 platform); other Android / Google TV models may work but are untested.
-- **Ambilight TVs running TitanOS are untested and probably will not work as they are.** I have only had access to an Android / Google TV.
-  On TitanOS the JointSpace API may be reachable on a different port or protocol (community reports mention HTTP on port 1925, see the
-  [Home Assistant forum thread](https://community.home-assistant.io/t/connecting-philips-tvs-running-titan-os/861249) and the
-  [Philips TV integration docs](https://www.home-assistant.io/integrations/philips_js/)), I have not verified that the Ambilight measurement
-  endpoint exists there, and the optional ADB source sensor only applies to Android. The same goes for older non-Android Philips TVs.
-  If the TV does not answer on port 1926 the first setup step fails with "Could not reach the TV or start pairing". Reports from TitanOS
-  owners are welcome as [issues](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues).
+- **Titan OS and older Philips Ambilight TVs: experimental.** I only have a Google TV, so this was written from what owners of these TVs
+  report and has not been tried on a real one. The setup finds out by itself how the TV can be asked for its colors (HTTPS on port 1926, or HTTP on
+  port 1925 with the older versions of the interface, where most TVs need no PIN), uses the TV's second color list when the usual one stays empty,
+  and shows at the end whether colors arrive. Some TVs may not give their colors to other devices at all. The TV source sensor (ADB) only works on
+  Android / Google TV. Please tell me how it goes, also when it works: open **Report about your TV** in the panel and choose
+  *Create the report* (see [Report about your TV](#report-about-your-tv)).
 - TVs without Ambilight are **not supported** (they have no Ambilight measurement to read).
 - A **Hue Bridge v2** or **Hue Bridge Pro** with an **Entertainment area** that contains the lights you want to stream to. Developed on a v2; the Pro is confirmed by a user ([#1](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/1)). The round v1 bridge has no entertainment streaming over this API and is not supported.
 - Home Assistant **2025.1** or newer (the automated tests run on 2025.1 and on a current release).
@@ -87,13 +87,13 @@ Copy `custom_components/ambilight_hue_stream` into your Home Assistant `config/c
 1. **Settings → Devices & services → Add integration → Ambilight TV + Hue Sync**.
 2. The setup screen scans your network for a few seconds and lists the **compatible TVs and Hue bridges** it finds, with their names, so you
    can just pick them. **Switch the TV on first**, otherwise it does not answer. If something is missing or you prefer to, type the IP
-   address instead (a typed address overrides the selection), or tick *Scan the network again* and submit. A **PIN** then appears on the TV;
+   address instead, or tick *Scan the network again* and submit. A **PIN** then appears on the TV (some older TVs need none);
    enter it to pair.
 
 <img src="https://raw.githubusercontent.com/MadDinu93/ambilight-tv-hue-sync/main/docs/images/setup-discovery.png" width="400" alt="Setup screen listing the discovered TV and Hue bridge">
 
    Discovery uses mDNS and a few unauthenticated requests on your local network (the TV's `/6/system` and the bridge's `/api/config`);
-   nothing is sent to the internet. A TV that answers JointSpace but is not supported (for example only on HTTP port 1925) is listed with the reason.
+   nothing is sent to the internet. A TV that answers but cannot be used is listed with the reason.
 3. Press the **link button** on the Hue bridge. The setup notices it and continues by itself (it waits up to 2 minutes). This step is skipped when the bridge is already linked for another TV.
 4. Pick the **Entertainment area** to stream to. Position the lights in that area with the Hue app
    (the panel shows their positions and uses them to decide what each light follows).
@@ -127,6 +127,21 @@ The verdict is based on the TV Ambilight read and packet loss:
 The "estimated delay added by the network" is one TV read plus half a bridge round trip. Example from the author's setup
 (TV and bridge on Ethernet): TV ping 0.5 ms, TV Ambilight read 9 ms median (11 ms 95th percentile), bridge 0.7 ms, so about 9 ms.
 The same TV on 2.4 GHz Wi-Fi measured roughly 280 ms ping with a 6 Mbit/s link, which is enough to make the lights visibly lag.
+
+### Report about your TV
+
+**Report about your TV** in the panel collects what helps to find out why something does not work, and shows it. *Send the report on GitHub* opens
+a new issue with the report filled in, which you can still change before you submit it; *Copy the report* is for sending it in another way.
+Nothing is sent by itself.
+
+- **In the report:** the TV's model and system, its Ambilight mode, its colors and speed, a connection test, the settings and last error of the sync, the number of lights, the bridge model, and the versions of the integration and Home Assistant.
+- **Not in the report:** passwords, PIN, keys, IP addresses, serial numbers, and the names of your TV, lights or bridge.
+
+If the setup itself does not get on with your TV, it says what is wrong and what to try (TV not reachable, another device at this address, pairing
+that does not start, no entertainment area yet). Where the TV may be the reason, tick *Show a report about this TV* on that screen: the report then
+has where the setup stopped, the TV's model and system, and what it answered to each request, with the same things left out.
+
+The report in the panel is most useful with a colorful picture on the TV, and helps most for TVs that are not a Google TV.
 
 ## Presets and settings
 
@@ -263,7 +278,7 @@ its firmware applies either way.
 | Update rate | 50 frames/s to all lights | Streaming: not measured. REST fallback on the tested TV: about 5 commands/s in total† | About 10 commands/s for the whole bridge | Capture and software dependent | Not measured |
 | Lag | About 10 ms network (measured), at most 40 ms sampling and 20 ms per frame (estimate), then the smoothing you pick: preset time constants range from 40 to 1200 ms. The Native preset applies the same filter as the TV (next column) | The TV's own processing: a temporal filter of about 140 ms when the light gets brighter and about 380 ms when it gets darker (decoded from the firmware, assuming a 50 Hz internal rate), plus the stream transport (not measured) | About 1 to 1.5 s with 6 lights at 3 updates/s (observed with the Ambilight Sync add-on) | Not measured; no published figure found. Includes the grabber's own latency | Not measured; launch material claims no lag, but I found no independent figure |
 | Extra hardware | None | None | None | Capture card and HDMI splitter | The box itself |
-| Works with other TVs and sources | Philips Ambilight Android / Google TVs only | Philips Ambilight TVs only | Philips Ambilight TVs only | Any HDMI source | Any HDMI source |
+| Works with other TVs and sources | Philips Ambilight TVs only: Android / Google TV, others experimental | Philips Ambilight TVs only | Philips Ambilight TVs only | Any HDMI source | Any HDMI source |
 | HDR / copy protection | Not an issue (reads Ambilight data) | Not an issue | Not an issue | Needs tone mapping and an HDCP-free path | Handled by the box |
 
 † On the tested firmware the TV's Entertainment client is switched off and out of date (the Ambilight+Hue menu entry is hidden and the
@@ -295,7 +310,7 @@ REST-based approaches queue up with several lights. The bridge-to-light radio ho
 
 ## Known limitations
 
-- Philips Ambilight TVs running Android / Google TV only, and only one model/firmware has been tested. TitanOS TVs are untested and probably not compatible (see *Requirements*).
+- Only one TV model (Google TV) has been tested. Titan OS and older Philips TVs are experimental (see *Requirements*).
 - The *TV Ambilight Style* preset reads the TV's settings menu by node id, which can differ between firmware versions; if it cannot be read the integration falls back to *Standard*.
 - The *TV zones* layout assumes the 3 / 7 / 3 / 8 pixel ring of the tested TV; on a differently sized ring it falls back to the nearest zone on the light's side.
 - On this firmware the TV's own Ambilight output is not exposed, so the style presets emulate it instead of copying it.

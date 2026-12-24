@@ -10,12 +10,12 @@ import time
 from collections.abc import Callable
 
 import requests
-from requests.auth import HTTPDigestAuth
 
 from .const import CHROMA_FULL_LEVEL, DARK_CONTENT_LEVELS, DARK_LEVEL, SEND_HZ, TV_GIVEUP_S
 from . import hue_http
 from .dtls import DTLSClient, DTLSError
 from .hue_http import HueAuthError
+from .tv import Tv, TvAuthError
 from .zones import ZoneSampler
 
 _LOGGER = logging.getLogger(__name__)
@@ -258,6 +258,7 @@ class Streamer:
 
     def __init__(self, cfg: dict, settings: dict, on_change: Callable[[], None]):
         self.cfg = cfg
+        self.tv = Tv.from_data(cfg)
         self.settings = settings  # live preset values, read every frame
         self.extra_positions: list[tuple[float, float]] = []  # non-Hue lights, set by the manager
         self.extra_out: list[list[float]] = []  # smoothed RGB (0..1, brightness applied) for those lights
@@ -473,35 +474,35 @@ class Streamer:
         # What the last TV frame asks for: the channels together with one color for each of them.
         latest: dict = {"hue": ([], []), "extra": [], "t": time.monotonic()}
         reads: list[float] = []
-        tv_base = f"https://{cfg['tv_host']}:1926/6/ambilight"
 
         sampler, sampler_extra = ZoneSampler(), ZoneSampler()
 
         def reader() -> None:
-            s = requests.Session()
-            s.auth, s.verify = HTTPDigestAuth(cfg["tv_user"], cfg["tv_pass"]), False
+            s, pace = self.tv.session(), self.tv.pace()
             while not stop.is_set():
                 t0 = time.perf_counter()
                 try:
-                    resp = s.get(f"{tv_base}/measured", timeout=2)
-                    if resp.status_code == 401:  # the TV no longer knows this pairing
-                        self._auth_failed("tv")
-                        stop.wait(5)
-                        continue
-                    layer = resp.json()["layer1"]
+                    layer = self.tv.read(s)
                     took = (time.perf_counter() - t0) * 1000
                     sample(layer)
+                except TvAuthError:
+                    self._auth_failed("tv")
+                    stop.wait(5)
+                    continue
                 except requests.RequestException:
-                    stop.wait(0.2)
+                    pace.failed()
+                    stop.wait(max(0.2, pace.wait))
                     continue
                 except (ValueError, KeyError, TypeError, AttributeError, IndexError) as exc:
                     # An odd answer must not end this thread: the stream would die 15 s later for no visible reason.
                     _LOGGER.debug("unusable Ambilight answer from the TV: %r", exc)
-                    stop.wait(0.2)
+                    pace.failed()
+                    stop.wait(max(0.2, pace.wait))
                     continue
                 self.last_layer = (time.monotonic(), layer)
                 reads.append(took)
-                stop.wait(0.03)
+                pace.answered(took)
+                stop.wait(pace.wait)
 
         def sample(layer: dict) -> None:
             s_ = self.settings
@@ -616,6 +617,8 @@ class Streamer:
                 now = time.monotonic()
                 dt, last = now - last, now
                 if now - latest["t"] > TV_GIVEUP_S:
+                    if self.tv.refuses:
+                        raise RuntimeError("The TV refuses every request. Unplug it for a minute, then switch it on again")
                     raise RuntimeError("TV stopped answering")
                 s = self.settings
                 frame_chans, colors = latest["hue"]

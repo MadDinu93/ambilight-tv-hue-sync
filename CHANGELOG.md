@@ -1,5 +1,49 @@
 # Changelog
 
+## 0.12.0
+
+Restart Home Assistant after updating, then reload the browser page.
+
+### New: experimental support for Titan OS and older Philips TVs
+
+Google TV / Android TV works as before. None of this could be tried on a real Titan OS or older TV yet, so **reports are very welcome**, also when everything works.
+
+- **The setup finds out by itself how a TV can be asked for its colors**: the way of a Google TV first, then the older versions of the interface. TVs that do not use a PIN are set up without one. *Reconfigure* checks it again.
+- **The other color list of the TV is used when the usual one stays empty**, as reported for some Titan OS TVs. If both stay empty, the panel says so.
+- **Pairing uses the PIN format that Titan OS TVs accept.**
+- These TVs are asked slowly at first, and never more than about 10 times a second: some Titan OS TVs are reported to refuse everything after too many requests, until they are unplugged. The panel says so when that happens.
+- For these TVs the setup ends with a check of the colors.
+- Already using the integration with such a TV? Open *Reconfigure* once and submit it, so that the TV is recognized.
+
+### Improved: older Android TVs
+
+- Some of them (for example 65OLED934) do not tell whether they are switched on, and answer with black in standby. They now count as off after 3 minutes of black, so that *Automatic start* works for them too.
+- A TV that is slow to answer is asked less often.
+
+### Improved: the setup tells what is wrong
+
+- Instead of one general message, the setup finds out why it does not get on with a TV and says what to try: nothing answers at the address, another device is there, the TV cannot be used, or the pairing does not work.
+- A TV that seems to be the reason can be reported right there: the setup shows a report to copy or to open on GitHub. Nothing is sent by itself.
+- After a wrong address was typed, picking a device from the list or emptying the field works; before, the typed address came back and was still used.
+- A wrong or unsupported Hue bridge is noticed before you type the PIN of the TV.
+- If the bridge has no entertainment area yet, you can create one and go on, instead of starting over.
+- *Reconfigure* and pairing with the TV again explain problems in the same way.
+- The report of the setup contains where it stopped, the TV's model and system, what it answered to each request, and the versions of the integration and Home Assistant. It contains no passwords, PIN, keys, IP addresses, serial numbers or names.
+
+### New: a report about your TV
+
+- *Report about your TV* in the panel checks the colors of the TV and collects what helps to find out why something does not work. You can copy it or open it as a new issue on GitHub; nothing is sent by itself.
+- The report contains the TV's model and system, its Ambilight mode, its colors and speed, a connection test, the settings and last error of the sync, the number of lights, the bridge model, and the versions of the integration and Home Assistant. It contains no passwords, PIN, keys, IP addresses, serial numbers, or names of your TV, lights or bridge.
+
+### Improved: TV Ambilight Style
+
+- *Native delay* can now be set for this mode too, under *Advanced settings*. A delay that was set before switching a preset to this mode was still used, but not shown.
+
+### Fixed
+
+- After a wrong PIN, some TVs keep showing the same one and refuse a new pairing. The PIN can now simply be entered again; before, the setup got stuck.
+- An error in the log of Home Assistant when the panel was opened after an update without reloading the page.
+
 ## 0.11.1
 
 Restart Home Assistant after updating, then reload the browser page.

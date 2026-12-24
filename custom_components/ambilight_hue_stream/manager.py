@@ -9,17 +9,21 @@ import math
 import re
 import time
 
+from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
 from homeassistant.helpers.storage import Store
+from homeassistant.loader import async_get_integration
 
 from .const import (
     AUTO_HDMI,
     AUTO_OFF,
     AUTO_RETRY_S,
+    BLACK_OFF_S,
     CHANNEL_REFRESH_S,
+    CONF_TV_NAME,
     DARK_CONTENT_LEVELS,
     DEFAULT_ACTIVE,
     DEFAULT_PRESETS,
@@ -40,6 +44,7 @@ from .const import (
     OPT_AUTO,
     OPT_PRESET_PREFIX,
     POWER_CHECK_S,
+    POWER_MISSING_S,
     SMOOTHING_MODES,
     SOURCE_KEYS,
     SOURCES,
@@ -61,9 +66,10 @@ from .const import (
 
 # Default presets introduced after the first release, keyed by the defaults version that added them.
 _ADDED_IN = {"tv_style": 2, "native": 3}
-from . import hue_http, nettest, ratetest
+from . import discovery, hue_http, nettest, ratetest, report
 from .hue_http import HueAuthError
 from .streamer import RESTORE_FADE_S, Streamer
+from .tv import TvAuthError
 from .zones import SIDES
 
 _LOGGER = logging.getLogger(__name__)
@@ -427,6 +433,8 @@ class Manager:
             "presets": self.presets,
             "hue_channels": self.hue_channels,
             "auto": self.auto_status(),
+            "experimental": s.tv.experimental,
+            "no_colors": s.tv.no_colors,
         }
 
     # ---- presets -------------------------------------------------------
@@ -712,8 +720,27 @@ class Manager:
     async def async_connection_test(self, count: int = 20) -> dict:
         """Ping the TV, read its Ambilight endpoint and probe the Hue bridge (see nettest.py)."""
         async with self._nettest_lock:
-            d = self.entry.data
-            return await nettest.run(self.hass, d["tv_host"], d["tv_user"], d["tv_pass"], d["hue_host"], count)
+            return await nettest.run(self.hass, self.streamer.tv, self.entry.data["hue_host"], count)
+
+    async def async_report(self) -> dict:
+        """Everything about this TV that helps to find out why something does not work, without personal data."""
+        async with self._nettest_lock:
+            tv, data = self.streamer.tv, self.entry.data
+            test = await nettest.run(self.hass, tv, data["hue_host"], colors=True)
+            text = report.build(
+                tv=tv,
+                system=await self.hass.async_add_executor_job(discovery.read_system, tv),
+                details=await self.hass.async_add_executor_job(report.read_details, tv),
+                bridge=await self.hass.async_add_executor_job(discovery.probe_bridge, data["hue_host"]),
+                test=test,
+                preset=self.presets[self.active],
+                status=self.status(),
+                entry=dict(data),
+                options=dict(self.entry.options),
+                tv_name=data.get(CONF_TV_NAME),
+                versions=(str((await async_get_integration(self.hass, DOMAIN)).version), HA_VERSION),
+            )
+            return {"colors": test["colors"], "report": text}
 
     async def async_stop(self) -> None:
         self._cancel_auto_retry()
@@ -767,12 +794,9 @@ class Manager:
     # ---- TV Ambilight style (read from the TV settings menu) -----------
     async def _tv_style_loop(self) -> None:
         import requests
-        from requests.auth import HTTPDigestAuth
 
-        session = requests.Session()
-        session.auth = HTTPDigestAuth(self.entry.data["tv_user"], self.entry.data["tv_pass"])
-        session.verify = False
-        url = f"https://{self.entry.data['tv_host']}:1926/6/menuitems/settings/current"
+        session = self.streamer.tv.session()
+        url = self.streamer.tv.url("menuitems/settings/current")
         nodes = [TV_MENU_STYLE, TV_MENU_VIDEO_STYLE, TV_MENU_BRIGHTNESS, TV_MENU_SATURATION]
 
         def fetch() -> dict | None:
@@ -839,17 +863,21 @@ class Manager:
 
     async def _color_loop(self) -> None:
         import requests
-        from requests.auth import HTTPDigestAuth
 
-        session = requests.Session()
-        session.auth = HTTPDigestAuth(self.entry.data["tv_user"], self.entry.data["tv_pass"])
-        session.verify = False
-        base = f"https://{self.entry.data['tv_host']}:1926/6"
+        tv = self.streamer.tv
+        session = tv.session()
+        power_missing, power_known = -1e9, True
 
         def in_standby() -> bool:
             """A TV without this endpoint (or that does not answer it) is judged by the Ambilight read alone."""
+            nonlocal power_missing, power_known
+            if time.monotonic() - power_missing < POWER_MISSING_S:
+                return False
             try:
-                power = session.get(f"{base}/powerstate", timeout=2)
+                power = session.get(tv.url("powerstate"), timeout=2)
+                power_known = power.status_code not in (403, 404)  # e.g. a 65OLED934 and some Titan OS TVs
+                if not power_known:
+                    power_missing = time.monotonic()
                 return power.ok and str(power.json().get("powerstate", "")).lower() == "standby"
             except requests.ConnectTimeout:
                 raise  # nothing is there: asking for the colors would only take another two seconds
@@ -861,14 +889,13 @@ class Manager:
             try:
                 if in_standby():
                     return None
-                resp = session.get(f"{base}/ambilight/measured", timeout=2)
-                if resp.status_code == 401:
-                    self.hass.loop.call_soon_threadsafe(self.auth_failed, "tv")
-                    return None
-                layer = resp.json()["layer1"]
+                layer = tv.read(session)
                 color = self._average_color(layer)
                 self._tv_layer = layer if color else None
                 return color
+            except TvAuthError:
+                self.hass.loop.call_soon_threadsafe(self.auth_failed, "tv")
+                return None
             except requests.RequestException:
                 return None
             except Exception as exc:  # noqa: BLE001 - an odd answer from the TV must not end this loop
@@ -883,6 +910,8 @@ class Manager:
 
         wait = 1.0
         standby, power_due = False, 0.0
+        no_colors = tv.no_colors
+        lit_at = -1e9  # when the last color was seen
         shown_at = -1e9  # when the sensor was updated last
         shown: tuple[int, int, int] | None = self.tv_color
         while True:
@@ -897,11 +926,19 @@ class Manager:
             else:
                 standby, power_due = False, 0.0
                 color = await self.hass.async_add_executor_job(fetch)
-            self.tv_color = color
             now = time.monotonic()
+            if color and not power_known:
+                if any(color):
+                    lit_at = now
+                elif not self.tv_online or now - lit_at >= BLACK_OFF_S:
+                    color = None  # standby, as far as can be told
+            self.tv_color = color
             if color != shown and (not color or not shown or now - shown_at >= TV_COLOR_SENSOR_S):
                 shown, shown_at = color, now
                 async_dispatcher_send(self.hass, self.color_signal)
+            if tv.no_colors != no_colors:  # the panel shows a message about it
+                no_colors = tv.no_colors
+                self.notify()
             self._tv_misses = 0 if color else self._tv_misses + 1
             online = bool(color) or (self.tv_online and self._tv_misses < 3)  # one lost answer is not "off"
             if online != self.tv_online:

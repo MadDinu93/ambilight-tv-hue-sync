@@ -13,11 +13,21 @@ import voluptuous as vol
 
 from homeassistant.components import zeroconf as ha_zeroconf
 from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import callback
-from homeassistant.helpers.selector import SelectOptionDict, SelectSelector, SelectSelectorConfig, SelectSelectorMode
+from homeassistant.helpers.selector import (
+    SelectOptionDict,
+    SelectSelector,
+    SelectSelectorConfig,
+    SelectSelectorMode,
+    TextSelector,
+    TextSelectorConfig,
+)
+from homeassistant.loader import async_get_integration
 
-from . import api, discovery, hue_http
+from . import api, discovery, hue_http, setup_check
 from .areas import TITLE, async_read_areas, title_for
+from .tv import Tv, check_colors, check_details, has_colors
 from .const import (
     AUTO_HDMI,
     AUTO_OFF,
@@ -29,6 +39,7 @@ from .const import (
     CONF_HUE_CLIENTKEY,
     CONF_HUE_HOST,
     CONF_HUE_USER,
+    CONF_TV_API,
     CONF_TV_HOST,
     CONF_TV_NAME,
     CONF_TV_PASS,
@@ -45,6 +56,10 @@ MANUAL = "manual"
 CONF_TV_CHOICE = "tv_choice"
 CONF_HUE_CHOICE = "hue_choice"
 CONF_RESCAN = "rescan"
+CONF_CHECK_AGAIN = "check_again"
+CONF_REPORT = "report"
+# Problems that may be special to this kind of TV, so that a report helps. Not those of an address where nothing answers.
+REPORTED = ("not_a_tv", "tv_not_compatible", "pair_failed")
 
 # Waiting for the link button of the Hue bridge
 LINK_POLL_S = 2
@@ -75,6 +90,9 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
     def __init__(self) -> None:
         self._data: dict[str, Any] = {}
         self._pairing: dict | None = None
+        self._problem = ""  # for the report: the last error, what the pairing said, and how many PINs were refused
+        self._failure = ""
+        self._wrong_pins = 0
         self._areas: dict[str, str] = {}
         self._area_step = "reconfigure_area"
         self._found: dict[str, list[dict]] | None = None  # autodiscovered devices, filled on first display
@@ -94,35 +112,61 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
             _LOGGER.debug("device discovery failed: %s", exc)
             self._found = {"tvs": [], "bridges": []}
 
-    @staticmethod
-    def _pick(user_input: dict, manual_key: str, choice_key: str) -> str:
-        """A typed address wins over the list selection."""
-        manual = (user_input.get(manual_key) or "").strip()
-        choice = user_input.get(choice_key)
-        return manual or ("" if choice in (None, MANUAL) else str(choice))
+    def _pick(self, user_input: dict, manual_key: str, choice_key: str) -> str:
+        """The address to use: what was changed last, a new typed address or the selection in the list.
+
+        `user_input` is changed to say the same, so that the form shown again after an error does not select one device
+        and use another.
+        """
+        typed = (user_input.get(manual_key) or "").strip()
+        choice = user_input.get(choice_key) or MANUAL
+        if choice != MANUAL and typed in ("", self._last.get(manual_key, "")):
+            user_input[manual_key] = ""  # a device was picked instead of the address typed before
+            return str(choice)
+        user_input[manual_key] = typed
+        if typed:
+            user_input[choice_key] = MANUAL
+        return typed
 
     async def async_step_user(self, user_input=None) -> ConfigFlowResult:
         errors = {}
         if user_input is not None:
-            self._last = dict(user_input)
+            user_input = dict(user_input)
+            tv = self._pick(user_input, CONF_TV_HOST, CONF_TV_CHOICE)
+            hue = self._pick(user_input, CONF_HUE_HOST, CONF_HUE_CHOICE)
+            self._last = user_input
+            if user_input.get(CONF_REPORT):
+                return await self.async_step_setup_report()
             if user_input.get(CONF_RESCAN):
                 self._found = None
             else:
-                tv = self._pick(user_input, CONF_TV_HOST, CONF_TV_CHOICE)
-                hue = self._pick(user_input, CONF_HUE_HOST, CONF_HUE_CHOICE)
                 if not tv:
                     errors["base"] = "no_tv"
                 elif not hue:
                     errors["base"] = "no_bridge"
                 else:
                     self._data.update({CONF_TV_HOST: tv, CONF_HUE_HOST: hue, CONF_ADB: user_input.get(CONF_ADB, True)})
-                    try:
-                        self._pairing = await self.hass.async_add_executor_job(api.tv_pair_request, tv)
-                    except (api.ApiError, requests.RequestException) as exc:
-                        _LOGGER.warning("TV pairing request failed: %s", exc)
-                        errors["base"] = "tv_unreachable"
+                    self._data.pop(CONF_TV_API, None)  # from another TV tried before
+                    self._failure, self._wrong_pins, self._pairing = "", 0, None
+                    info, bridge = await asyncio.gather(
+                        self._probe_tv(tv), self.hass.async_add_executor_job(discovery.probe_bridge, hue)
+                    )
+                    if info.get("tv_api"):
+                        self._data[CONF_TV_API] = info["tv_api"]
+                    if problem := info.get("problem"):
+                        errors["base"] = problem
+                    elif not info["compatible"]:
+                        _LOGGER.warning("The TV cannot be used: %s", info["reason"])
+                        errors["base"] = "tv_not_compatible"
+                    elif not bridge or not bridge["compatible"]:  # told now, not after the PIN
+                        errors["base"] = "bridge_too_old" if bridge else "bridge_not_found"
+                    elif not info.get("needs_pin", True):
+                        return await self._tv_done()
+                    elif problem := await self._request_pin():
+                        errors["base"] = problem
                     else:
                         return await self.async_step_tv_pin()
+                    self._problem = errors["base"]
         if self._found is None:
             await self._discover()
         tvs, bridges = self._found["tvs"], self._found["bridges"]
@@ -150,45 +194,125 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
                 preferred = [h for h in hosts if h in used_bridges]
             return next(iter(preferred or hosts), MANUAL)
 
+        def typed(key: str) -> vol.Optional:
+            # Not a default: an emptied field is left out of the input, and a default would bring the old address back.
+            return vol.Optional(key, description={"suggested_value": self._last.get(key, "")})
+
         return self.async_show_form(
             step_id="user",
             data_schema=vol.Schema(
                 {
                     vol.Required(CONF_TV_CHOICE, default=default(ok_tvs, CONF_TV_CHOICE)): selector(ok_tvs, discovery.tv_label),
-                    vol.Optional(CONF_TV_HOST, default=self._last.get(CONF_TV_HOST, "")): str,
+                    typed(CONF_TV_HOST): str,
                     vol.Required(CONF_HUE_CHOICE, default=default(ok_bridges, CONF_HUE_CHOICE)): selector(ok_bridges, discovery.bridge_label),
-                    vol.Optional(CONF_HUE_HOST, default=self._last.get(CONF_HUE_HOST, "")): str,
+                    typed(CONF_HUE_HOST): str,
                     vol.Required(CONF_ADB, default=self._last.get(CONF_ADB, True)): bool,
                     vol.Optional(CONF_RESCAN, default=False): bool,
+                    **({vol.Optional(CONF_REPORT, default=False): bool} if errors.get("base") in REPORTED else {}),
                 }
             ),
             description_placeholders={"tv_table": discovery.tv_table(tvs), "bridge_table": discovery.bridge_table(bridges)},
             errors=errors,
         )
 
+    def _tv(self) -> Tv:
+        return Tv.from_data(self._data)
+
+    async def _probe_tv(self, host: str) -> dict:
+        """How to ask the TV for its colors, or {"problem": why nothing useful answers}."""
+        if info := await self.hass.async_add_executor_job(discovery.probe_tv, host):
+            return info
+        check = await self.hass.async_add_executor_job(setup_check.check_tv, host)
+        if not check["system"]:
+            return {"problem": check["problem"]}
+        # It answers now, so it was waking up. If it is still too slow, pairing is tried in the way of a Google TV.
+        return await self.hass.async_add_executor_job(discovery.probe_tv, host) or {"compatible": True}
+
+    async def _tv_failed(self, exc: Exception) -> str:
+        """The error to show after the pairing failed: is it the TV, its address, or the pairing itself?"""
+        self._failure = str(exc) if isinstance(exc, api.ApiError) else type(exc).__name__
+        _LOGGER.warning("TV pairing failed: %s", exc)
+        if isinstance(exc, api.ApiError):
+            return "pair_failed"
+        return (await self.hass.async_add_executor_job(setup_check.check_tv, self._data[CONF_TV_HOST]))["problem"]
+
+    async def _request_pin(self) -> str | None:
+        """Let the TV show a PIN. Returns the error to show if it does not."""
+        try:
+            self._pairing = await self.hass.async_add_executor_job(api.tv_pair_request, self._tv())
+        except api.PairingBusy:
+            return "pair_busy"
+        except (api.ApiError, requests.RequestException) as exc:
+            return await self._tv_failed(exc)
+        return None
+
+    async def _enter_pin(self, pin: str) -> tuple[tuple[str, str] | None, str | None]:
+        """The user and password the TV gives for this PIN, or the error to show."""
+        try:
+            return await self.hass.async_add_executor_job(api.tv_pair_grant, self._tv(), self._pairing, pin.strip()), None
+        except api.ApiError as exc:
+            _LOGGER.warning("TV pairing failed: %s", exc)
+            self._failure = str(exc)
+            self._wrong_pins += 1
+            # A new PIN, unless the TV keeps showing the one it has: then that one can be entered again.
+            problem = await self._request_pin()
+            if problem in (None, "pair_busy"):
+                return None, "bad_pin"
+            self._pairing = None
+            return None, problem
+        except requests.RequestException as exc:
+            return None, await self._tv_failed(exc)
+
+    async def _tv_done(self) -> ConfigFlowResult:
+        """The TV accepts us: go on with the bridge."""
+        if await self._reuse_bridge():
+            return await self.async_step_area()
+        return await self.async_step_hue_link()
+
     async def async_step_tv_pin(self, user_input=None) -> ConfigFlowResult:
-        errors = {}
-        if user_input is not None and self._pairing:
-            try:
-                user, password = await self.hass.async_add_executor_job(
-                    api.tv_pair_grant, self._data[CONF_TV_HOST], self._pairing, user_input["pin"].strip()
-                )
-            except (api.ApiError, requests.RequestException) as exc:
-                _LOGGER.warning("TV pairing grant failed: %s", exc)
-                errors["base"] = "bad_pin"
-                self._pairing = None  # the PIN is used up: the TV shows a new one
-            else:
-                self._data[CONF_TV_USER], self._data[CONF_TV_PASS] = user, password
-                if await self._reuse_bridge():
-                    return await self.async_step_area()
-                return await self.async_step_hue_link()
-        if self._pairing is None:
-            try:
-                self._pairing = await self.hass.async_add_executor_job(api.tv_pair_request, self._data[CONF_TV_HOST])
-            except (api.ApiError, requests.RequestException) as exc:
-                _LOGGER.warning("TV pairing request failed: %s", exc)
-                errors["base"] = "tv_unreachable"
-        return self.async_show_form(step_id="tv_pin", data_schema=vol.Schema({vol.Required("pin"): str}), errors=errors)
+        problem = None
+        if user_input is not None:
+            if user_input.get(CONF_REPORT):
+                return await self.async_step_setup_report()
+            if self._pairing and user_input.get("pin"):
+                access, problem = await self._enter_pin(user_input["pin"])
+                if access:
+                    self._data[CONF_TV_USER], self._data[CONF_TV_PASS] = access
+                    return await self._tv_done()
+        if self._pairing is None and not problem:
+            problem = await self._request_pin()
+        offer = problem in REPORTED or self._wrong_pins >= 2
+        self._problem = problem or self._problem
+        fields: dict = {}
+        if self._pairing:  # otherwise the TV shows no PIN: submitting asks it for one again
+            fields[(vol.Optional if offer else vol.Required)("pin")] = str
+        if offer:
+            fields[vol.Optional(CONF_REPORT, default=False)] = bool
+        return self.async_show_form(
+            step_id="tv_pin", data_schema=vol.Schema(fields), errors={"base": problem} if problem else {}
+        )
+
+    async def async_step_setup_report(self, user_input=None) -> ConfigFlowResult:
+        """What this TV answers, to copy or to open as an issue: the panel with its report is not there yet."""
+        if user_input is not None:
+            return await self.async_step_user()
+        host = self._data[CONF_TV_HOST]
+        announced = next((d["model"] for d in (self._found or {}).get("tvs", []) if d["host"] == host), None)
+        text = setup_check.build(
+            check=await self.hass.async_add_executor_job(setup_check.check_tv, host),
+            problem=self._problem,
+            step="PIN" if self._wrong_pins or self._pairing else "choosing the TV",
+            failure=self._failure,
+            wrong_pins=self._wrong_pins,
+            model=announced,
+            versions=(str((await async_get_integration(self.hass, DOMAIN)).version), HA_VERSION),
+        )
+        field = vol.Optional("report_text", description={"suggested_value": text})
+        return self.async_show_form(
+            step_id="setup_report",
+            data_schema=vol.Schema({field: TextSelector(TextSelectorConfig(multiline=True))}),
+            description_placeholders={"link": setup_check.issue_url(text)},
+        )
 
     async def _reuse_bridge(self) -> bool:
         """Take over the key of an entry that is already linked to this bridge, if the bridge still accepts it."""
@@ -293,7 +417,9 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
             self._data[CONF_ENT_ID] = user_input[CONF_ENT_ID]
             await self.async_set_unique_id(user_input[CONF_ENT_ID])
             self._abort_if_unique_id_configured()
-            return self.async_create_entry(title=f"{TITLE}{self._areas[user_input[CONF_ENT_ID]]}", data=self._data)
+            if self._tv().experimental:
+                return await self.async_step_experimental()
+            return self._create()
         try:
             self._areas = await self.hass.async_add_executor_job(
                 api.hue_entertainment_areas, self._data[CONF_HUE_HOST], self._data[CONF_HUE_USER], self._data.get(CONF_HUE_CERT)
@@ -301,11 +427,32 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
         except (api.ApiError, requests.RequestException) as exc:  # keep the pairings made so far
             _LOGGER.warning("Could not read the entertainment areas: %s", exc)
             return self.async_show_form(step_id="area", data_schema=vol.Schema({}), errors={"base": "hue_unreachable"})
-        if not self._areas:
-            return self.async_abort(reason="no_areas")
+        if not self._areas:  # one can be created meanwhile; submitting looks again
+            return self.async_show_form(step_id="area", data_schema=vol.Schema({}), errors={"base": "no_areas"})
         return self.async_show_form(
             step_id="area",
             data_schema=vol.Schema({vol.Required(CONF_ENT_ID): vol.In(self._area_choices())}),
+            errors=errors,
+        )
+
+    def _create(self) -> ConfigFlowResult:
+        return self.async_create_entry(title=f"{TITLE}{self._areas[self._data[CONF_ENT_ID]]}", data=self._data)
+
+    async def async_step_experimental(self, user_input=None) -> ConfigFlowResult:
+        """Last screen for a TV nobody could test this with: does it give its colors, and how to report back."""
+        if user_input is not None and not user_input.get(CONF_CHECK_AGAIN):
+            return self._create()
+        check = await self.hass.async_add_executor_job(check_colors, self._tv())
+        if has_colors(check):
+            errors = {}
+        elif all(c["status"] == "black" for c in check.values()):
+            errors = {"base": "only_black"}
+        else:
+            errors = {"base": "no_colors"}
+        return self.async_show_form(
+            step_id="experimental",
+            data_schema=vol.Schema({vol.Optional(CONF_CHECK_AGAIN, default=False): bool}),
+            description_placeholders={"details": check_details(check)},
             errors=errors,
         )
 
@@ -324,28 +471,20 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
         return self.async_show_menu(step_id="reauth", menu_options=["reauth_tv", "reauth_hue", "reauth_cert"])
 
     async def async_step_reauth_tv(self, user_input=None) -> ConfigFlowResult:
-        errors = {}
-        host = self._data[CONF_TV_HOST]
+        problem = None
         if user_input is not None and self._pairing:
-            try:
-                user, password = await self.hass.async_add_executor_job(
-                    api.tv_pair_grant, host, self._pairing, user_input["pin"].strip()
-                )
-            except (api.ApiError, requests.RequestException) as exc:
-                _LOGGER.warning("TV pairing grant failed: %s", exc)
-                errors["base"] = "bad_pin"
-                self._pairing = None  # the PIN is used up: the TV shows a new one
-            else:
+            access, problem = await self._enter_pin(user_input["pin"])
+            if access:
                 return self.async_update_reload_and_abort(
-                    self._reauth_entry, data_updates={CONF_TV_USER: user, CONF_TV_PASS: password}
+                    self._reauth_entry, data_updates={CONF_TV_USER: access[0], CONF_TV_PASS: access[1]}
                 )
-        if self._pairing is None:
-            try:
-                self._pairing = await self.hass.async_add_executor_job(api.tv_pair_request, host)
-            except (api.ApiError, requests.RequestException) as exc:
-                _LOGGER.warning("TV pairing request failed: %s", exc)
-                errors["base"] = "tv_unreachable"
-        return self.async_show_form(step_id="reauth_tv", data_schema=vol.Schema({vol.Required("pin"): str}), errors=errors)
+        if self._pairing is None and not problem:
+            problem = await self._request_pin()
+        return self.async_show_form(
+            step_id="reauth_tv",
+            data_schema=vol.Schema({vol.Required("pin"): str} if self._pairing else {}),
+            errors={"base": problem} if problem else {},
+        )
 
     async def async_step_reauth_hue(self, user_input=None) -> ConfigFlowResult:
         return await self._link_progress("reauth_hue", "reauth_hue_done")
@@ -422,13 +561,17 @@ class AmbiHueConfigFlow(ConfigFlow, domain=DOMAIN):
         errors = {}
         if user_input is not None:
             tv, hue = user_input[CONF_TV_HOST].strip(), user_input[CONF_HUE_HOST].strip()
-            tv_info = await self.hass.async_add_executor_job(discovery.probe_tv, tv)
+            tv_info = await self._probe_tv(tv)
             bridge_info = await self.hass.async_add_executor_job(discovery.probe_bridge, hue)
             updates: dict[str, Any] = {CONF_TV_HOST: tv, CONF_HUE_HOST: hue, CONF_ADB: user_input[CONF_ADB]}
-            if not tv_info or not tv_info["compatible"]:
-                errors["base"] = "tv_not_found"
+            if CONF_TV_API in entry.data or tv_info.get("tv_api"):  # another TV may need another way
+                updates[CONF_TV_API] = tv_info.get("tv_api") or {}
+            if problem := tv_info.get("problem"):
+                errors["base"] = problem
+            elif not tv_info["compatible"]:
+                errors["base"] = "tv_not_compatible"
             elif not bridge_info or not bridge_info["compatible"]:
-                errors["base"] = "bridge_not_found"
+                errors["base"] = "bridge_too_old" if bridge_info else "bridge_not_found"
             elif hue != entry.data[CONF_HUE_HOST]:
                 try:  # the same bridge shows the same certificate at its new address
                     updates[CONF_HUE_CERT] = await self.hass.async_add_executor_job(hue_http.fetch_fingerprint, hue)

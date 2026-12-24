@@ -292,3 +292,25 @@ def test_light_names_are_asked_again_after_a_failure(make, failure):
     bridge.get = get
     s = make(bridge)
     assert [s.channels()[0]["name"] for _ in range(3)] == ["", "Fado", "Fado"]
+
+
+def test_a_tv_that_refuses_everything_is_named_as_the_reason(make, monkeypatch):
+    monkeypatch.setattr(streamer, "TV_GIVEUP_S", 0.3)
+    s = make(Bridge(), tv=lambda *a, **k: answer(404, {}))
+    s.start()
+    wait_for(lambda: not s.running)
+    assert "Unplug it" in s.error
+
+
+@pytest.mark.parametrize(("delay", "at_once"), [(0, True), (100, False)])
+def test_native_delay_works_with_the_style_of_the_tv(delay, at_once):
+    tv = {**const.TV_STYLE_DEFAULT, "smoothing_color": 1, "smoothing_brightness": 1}
+    settings = {**const.DEFAULT_PRESETS["tv_style"], "tv": tv, "native_delay": delay}
+    lane = streamer._Lane()
+    dark = lane.step([[0.05] * 3], 0.0, 0.02, settings)[0][0]
+    lane.step([[0.05] * 3], 0.02, 0.02, settings)
+    soon = lane.step([[0.8] * 3], 0.1, 0.08, settings)[0][0]
+    assert (soon > dark + 0.2) is at_once
+    for i in range(200):
+        late = lane.step([[0.8] * 3], 0.12 + i / 50, 0.02, settings)[0][0]
+    assert late > dark + 0.2

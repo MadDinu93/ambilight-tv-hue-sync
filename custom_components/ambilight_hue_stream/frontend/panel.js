@@ -25,11 +25,11 @@ const TUNABLES = [
 ];
 
 // Tunables that still apply when a preset follows the TV's own Ambilight style.
-const TV_STYLE_KEYS = ["brightness", "min_brightness"];
+const TV_STYLE_KEYS = ["brightness", "min_brightness", "native_delay"];
 
 const SOURCES = [
   { value: "video", label: "Custom (from video)", hint: "Colors come from the screen edges and are shaped by the sliders below." },
-  { value: "tv_style", label: "TV Ambilight Style", hint: "Follows the Ambilight style chosen on the TV (Standard, Cinema, Sports, Game), its Ambilight brightness and saturation, and turns off when the TV's Ambilight is off. Only min/max brightness are set here. Music (audio) styles fall back to Standard; a fixed color shows as warm white." },
+  { value: "tv_style", label: "TV Ambilight Style", hint: "Follows the Ambilight style chosen on the TV (Standard, Cinema, Sports, Game), its Ambilight brightness and saturation, and turns off when the TV's Ambilight is off. Only min/max brightness and an optional delay are set here. Music (audio) styles fall back to Standard; a fixed color shows as warm white." },
 ];
 const ZONE_MODES = [
   { value: "smooth", label: "Smooth (around the light)", hint: "Each light blends the screen edge around its position (the Spread slider sets how wide)." },
@@ -81,6 +81,13 @@ const RATING = {
   poor: { title: "Poor.", text: "Expect noticeable lag and stutter. Connect the TV with an Ethernet cable if you can." },
   unreachable: { title: "No answer.", text: "The TV did not answer the Ambilight request." },
 };
+const COLOR_CHECK = {
+  measured: { mark: "good", title: "Colors arrive.", text: "The TV gives the colors of the picture." },
+  processed: { mark: "good", title: "Colors arrive.", text: "This TV only gives the colors of its own Ambilight, so its Ambilight style also changes the lights." },
+  black: { mark: "fair", title: "No color.", text: "The TV answers, but everything is black. Put a colorful picture on the TV, make sure Ambilight is on and run the test again." },
+  none: { mark: "poor", title: "No colors.", text: "The TV did not give its Ambilight colors." },
+};
+const ISSUES = "https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/new";
 const SMOOTHING_LEVELS = [
   { value: "auto", label: "Auto" },
   { value: "fast", label: "Fast" },
@@ -227,7 +234,7 @@ class AmbilightHuePanel extends HTMLElement {
     if (!this._confirmDiscard()) { this._renderEntries(); return; }
     await this._flush();
     if (this._unsub) this._unsub();
-    this._unsub = this._editId = this._draft = this._net = this._netErr = null;
+    this._unsub = this._editId = this._draft = this._net = this._netErr = this._report = this._reportErr = null;
     this._detect = {};
     this._built = false; // presets of two TVs can have the same id: keep nothing of what was typed
     this._entryId = id;
@@ -276,6 +283,7 @@ class AmbilightHuePanel extends HTMLElement {
     this._state = state;
     const changed = this._merge(state.presets[this._editId]);
     this._renderStatus();
+    this._renderNotes();
     this._renderAuto();
     this._renderPresets();
     this._renderEditorHead();
@@ -456,6 +464,7 @@ class AmbilightHuePanel extends HTMLElement {
         <div class="toolbar"><ha-menu-button></ha-menu-button><div class="title">Ambilight TV + Hue Sync</div><div id="entries"></div></div>
         <div class="wrap">
           <div class="card ctl" id="status"></div>
+          <div id="notes"></div>
           <div class="card"><div class="h">${tr("Presets")}</div><div class="chips" id="presets"></div></div>
           <details class="card fold" id="pairs-fold" hidden><summary><span>${tr("TV and Hue area")} <span class="muted" id="pairs-now"></span></span></summary><div id="pairs"></div></details>
           <details class="card fold" id="auto-fold"><summary><span>${tr("Automatic start")} <span class="muted" id="auto-now"></span></span></summary><div id="auto"></div></details>
@@ -463,6 +472,7 @@ class AmbilightHuePanel extends HTMLElement {
           <details class="card fold" id="lights-fold"><summary>${tr("Light positions and non-Hue lights")}</summary><div id="lights"></div></details>
           <details class="card fold" id="manage"><summary>${tr("Manage presets")}</summary><div id="manage-body"></div></details>
           <details class="card fold" id="nettest-fold"><summary>${tr("Connection test")}</summary><div id="nettest"></div></details>
+          <details class="card fold" id="report-fold"><summary>${tr("Report about your TV")}</summary><div id="report-body"></div></details>
         </div>`;
       const mb = this.shadowRoot.querySelector("ha-menu-button");
       mb.hass = this._hass; mb.narrow = this._narrow;
@@ -471,8 +481,10 @@ class AmbilightHuePanel extends HTMLElement {
     this._renderEntries();
     this._renderPairs();
     this._renderStatus();
+    this._renderNotes();
     this._renderAuto();
     this._renderNetTest();
+    this._renderReport();
     this._renderPresets();
     this._renderEditor();
     this._renderLights();
@@ -514,6 +526,35 @@ class AmbilightHuePanel extends HTMLElement {
           <span class="muted">${facts.map(esc).join(" · ")}</span></div>
       </div>`);
     el.querySelector("#run").onclick = () => this._toggleRun();
+  }
+
+  // Short messages about this TV: no colors at all, and that support for it is experimental (can be closed for good).
+  _renderNotes() {
+    const el = this.shadowRoot.getElementById("notes");
+    if (!el) return;
+    const s = this._state, key = `${D}_note_${s.entry_id ?? this._entryId}`;
+    let closed = this._noteClosed === key;
+    try { closed = closed || localStorage.getItem(key) === "closed"; } catch { /* storage is blocked */ }
+    const report = `<button class="small ghost" data-act="report">${tr("Send a report")}</button>`;
+    this._setHtml(el, `
+      ${s.no_colors ? `<div class="card note bad"><span>${tr("The TV has not shown a single color for a while. Is Ambilight switched on, and is there a picture? If so, this TV may not give its colors to other devices.")}</span>${report}</div>` : ""}
+      ${s.experimental && !closed ? `<div class="card note"><span>${tr("Support for this TV is experimental.")}</span>${report}<button class="small ghost" data-act="close" aria-label="${tr("Close")}" title="${tr("Close")}">✕</button></div>` : ""}`);
+    el.querySelectorAll("button").forEach((b) => {
+      b.onclick = () => (b.dataset.act === "report" ? this._openReport() : this._closeNote(key));
+    });
+  }
+
+  _closeNote(key) {
+    this._noteClosed = key;
+    try { localStorage.setItem(key, "closed"); } catch { /* storage is blocked: closed until the page is loaded again */ }
+    this._renderNotes();
+  }
+
+  _openReport() {
+    const fold = this.shadowRoot.getElementById("report-fold");
+    fold.open = true;
+    fold.scrollIntoView({ behavior: "smooth", block: "center" });
+    if (!this._reportBusy && !this._report) this._makeReport();
   }
 
   // The same options as under Configure on the integration; every choice is saved right away.
@@ -577,10 +618,69 @@ class AmbilightHuePanel extends HTMLElement {
     el.querySelector("#nettest-run").onclick = () => this._runNetTest();
   }
 
+  _renderReport() {
+    const el = this.shadowRoot.getElementById("report-body");
+    if (!el) return;
+    const r = this._report, busy = this._reportBusy;
+    el.innerHTML = `
+      <div class="muted">${tr("Does something behave oddly, or does everything work well? A report shows the developer how the integration works on your TV. It is most useful with a colorful picture on the TV.")}</div>
+      <div class="row btns"><button id="report-run" ${busy ? "disabled" : ""}>${busy ? tr("Collecting… (about 20 s)") : tr("Create the report")}</button>
+        ${this._reportErr ? `<span class="err">${esc(this._reportErr)}</span>` : ""}</div>
+      ${r ? this._reportHtml(r) : ""}`;
+    el.querySelector("#report-run").onclick = () => this._makeReport();
+    const copy = el.querySelector("#report-copy");
+    if (copy) copy.onclick = async () => { copy.textContent = (await this._copy(r.report)) ? tr("Copied") : tr("Select the text and copy it"); };
+  }
+
+  _reportHtml(r) {
+    const c = r.colors, all = Object.values(c);
+    const v = COLOR_CHECK[["measured", "processed"].find((k) => c[k].status === "colors") ?? (all.some((x) => x.status === "black") ? "black" : "none")];
+    return `<div class="net">
+      <div class="verdict ${v.mark}"><b>${tr(v.title)}</b> ${tr(v.text)}</div>
+      <pre id="report">${esc(r.report)}</pre>
+      <div class="muted">${tr("This is all that is sent. It contains no passwords, PIN, keys, IP addresses, serial numbers, or names of your TV, lights or bridge.")}</div>
+      <div class="row btns wrapbtns"><a class="button" href="${esc(this._issueUrl(r.report))}" target="_blank" rel="noopener noreferrer">${tr("Send the report on GitHub")}</a>
+        <button class="ghost" id="report-copy">${tr("Copy the report")}</button></div>
+      <div class="muted">${tr("GitHub opens with the report filled in. You can still change it, and nothing is sent before you submit it there. It needs a GitHub account, and the issue is public.")}</div>
+    </div>`;
+  }
+
+  async _makeReport() {
+    const entry = this._entryId;
+    this._reportBusy = true; this._reportErr = null; this._renderReport();
+    let result = null, error = null;
+    try { result = await this._msg("report"); } catch (e) { error = tr(e.message || String(e)); }
+    this._reportBusy = false;
+    if (entry === this._entryId) { this._report = result ?? this._report; this._reportErr = error; } // not that of another TV
+    this._renderReport();
+  }
+
+  // Always English: it is what the developer and other users read.
+  _issueUrl(report) {
+    const body = `TV model (on the sticker at the back, for example 55OLED806):\n\nWhat works well or behaves oddly:\n\n\`\`\`\n${report}\n\`\`\`\n`;
+    return `${ISSUES}?title=${encodeURIComponent("TV report: ")}&body=${encodeURIComponent(body)}`;
+  }
+
+  async _copy(text) {
+    try { await navigator.clipboard.writeText(text); return true; } catch { /* only allowed over HTTPS */ }
+    const area = document.createElement("textarea");
+    area.value = text;
+    this.shadowRoot.appendChild(area);
+    area.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { /* the text can still be selected by hand */ }
+    area.remove();
+    return ok;
+  }
+
   async _runNetTest() {
+    const entry = this._entryId;
     this._netBusy = true; this._netErr = null; this._renderNetTest();
-    try { this._net = await this._msg("connection_test"); } catch (e) { this._netErr = tr(e.message || String(e)); }
-    this._netBusy = false; this._renderNetTest();
+    let result = null, error = null;
+    try { result = await this._msg("connection_test"); } catch (e) { error = tr(e.message || String(e)); }
+    this._netBusy = false;
+    if (entry === this._entryId) { this._net = result ?? this._net; this._netErr = error; } // not the result of another TV
+    this._renderNetTest();
   }
 
   _presetMeta(p) {
@@ -942,6 +1042,12 @@ const CSS = `
   .fold { padding-top:4px; padding-bottom:4px; }
   .fold[open] { padding-bottom:14px; }
 
+  #notes { display:grid; gap:12px; } #notes:not(:has(.note)) { display:none; }
+  .note { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 12px; font-size:14px; }
+  .note span { flex:1 1 200px; } .note.bad { border-left:4px solid var(--error-color); }
+  #report { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; line-height:1.5; padding:10px 12px; margin:8px 0; border-radius:8px; background: var(--secondary-background-color); user-select:text; }
+  .btns + .muted { margin-top:8px; }
+  a.button { display:inline-flex; align-items:center; min-height:44px; padding:0 16px; border-radius:10px; text-decoration:none; background: var(--primary-color); color: var(--text-primary-color, #fff); }
   .scrollx { overflow-x:auto; }
   .net { margin-top:12px; } .net table { border-collapse:collapse; width:100%; min-width:460px; margin:8px 0; font-variant-numeric: tabular-nums; }
   .net th, .net td { padding:6px 8px; text-align:right; border-bottom:1px solid var(--divider-color); } .net th:first-child, .net td:first-child { text-align:left; }
@@ -981,4 +1087,5 @@ const CSS = `
   }
 `;
 
-customElements.define("ambilight-hue-panel", AmbilightHuePanel);
+// After an update the page may still have the old panel; the new one is used once the page is loaded again.
+if (!customElements.get("ambilight-hue-panel")) customElements.define("ambilight-hue-panel", AmbilightHuePanel);

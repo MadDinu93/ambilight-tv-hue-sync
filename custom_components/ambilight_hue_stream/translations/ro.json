@@ -3,21 +3,30 @@
     "step": {
       "user": {
         "title": "Ambilight TV + Hue Sync",
-        "description": "Alege televizorul Philips și bridge-ul Hue pe care să le folosești. Dispozitive găsite în rețea (pornește mai întâi televizorul):\n\n**Televizoare**\n\n{tv_table}\n\n**Bridge-uri Hue**\n\n{bridge_table}\n\nAlege unul mai jos sau scrie o adresă (o adresă scrisă are prioritate față de selecție). Televizoarele Android / Google TV sunt compatibile; cele cu TitanOS nu au fost testate. După trimitere, pe televizor apare un PIN.",
+        "description": "Alege televizorul Philips și bridge-ul Hue pe care să le folosești. Dispozitive găsite în rețea (pornește mai întâi televizorul):\n\n**Televizoare**\n\n{tv_table}\n\n**Bridge-uri Hue**\n\n{bridge_table}\n\nAlege unul mai jos sau scrie o adresă dacă nu apare în listă. Televizoarele Android / Google TV sunt testate; cele cu Titan OS și cele mai vechi sunt experimentale. După trimitere, majoritatea televizoarelor afișează un PIN; lasă televizorul pornit între timp.",
         "data": {
           "tv_choice": "Televizor",
-          "tv_host": "Adresa IP a televizorului (opțional, are prioritate față de selecție)",
+          "tv_host": "Adresa IP a televizorului (doar dacă nu apare în listă)",
           "hue_choice": "Bridge Hue",
-          "hue_host": "Adresa IP a bridge-ului Hue (opțional, are prioritate față de selecție)",
+          "hue_host": "Adresa IP a bridge-ului Hue (doar dacă nu apare în listă)",
           "adb_source": "Senzor pentru sursa TV prin ADB (televizorul cere o singură dată permisiunea de depanare)",
-          "rescan": "Scanează din nou rețeaua (bifează și trimite)"
+          "rescan": "Scanează din nou rețeaua (bifează și trimite)",
+          "report": "Arată un raport despre acest televizor, pe care ni-l poți trimite (bifează și continuă; nimic nu se trimite singur)"
         }
       },
       "tv_pin": {
         "title": "Asocierea cu televizorul",
         "description": "Introdu PIN-ul afișat pe televizor.",
         "data": {
-          "pin": "PIN"
+          "pin": "PIN",
+          "report": "Arată un raport despre acest televizor, pe care ni-l poți trimite (bifează și continuă; nimic nu se trimite singur)"
+        }
+      },
+      "setup_report": {
+        "title": "Raport despre televizor",
+        "description": "Iată ce a răspuns televizorul. Poți [să îl deschizi ca issue nou pe GitHub]({link}) (este nevoie de un cont, iar issue-ul este public) sau să copiezi textul de mai jos și să îl trimiți altfel. Nimic nu se trimite singur.\n\n**Ce conține raportul:** unde s-a oprit configurarea și ce a răspuns asocierea, modelul și sistemul televizorului, ce a răspuns la fiecare cerere și versiunile integrării și Home Assistant.\n\n**Ce nu conține niciodată:** parole, PIN, chei, adrese IP, numere de serie și nume.\n\nButonul de mai jos doar te întoarce la configurare, nu trimite raportul.",
+        "data": {
+          "report_text": "Raport"
         }
       },
       "hue_link": {
@@ -32,6 +41,13 @@
         "description": "Alege zona de divertisment cu becurile Hue pentru acest televizor. O zonă cu un televizor după nume este deja folosită de acel televizor.",
         "data": {
           "entertainment_id": "Zonă de divertisment"
+        }
+      },
+      "experimental": {
+        "title": "Încă ceva despre televizorul tău",
+        "description": "Aproape gata: trimite acest ecran ca să termini configurarea. Suportul pentru acest tip de televizor este **experimental**: nu am putut testa televizoarele cu Titan OS și pe cele mai vechi, așa că experiența ta ne ajută.\n\n**Verificarea culorilor, chiar acum**\n\n{details}\n\nPentru o verificare utilă, pune pe televizor o imagine colorată. Dacă ceva se comportă ciudat, dar și dacă totul merge bine, spune-ne: deschide *Ambilight TV + Hue Sync* din bara laterală, deschide *Raport despre televizor* și alege *Creează raportul*.\n\n**Ce conține raportul:** modelul și sistemul televizorului, modul Ambilight, culorile și viteza lui, un test de conexiune, setările și ultima eroare a sincronizării, numărul de lumini, modelul bridge-ului și versiunile integrării și Home Assistant.\n\n**Ce nu conține niciodată:** parole, PIN, chei, adrese IP, numere de serie și numele televizorului, luminilor sau bridge-ului. Vezi întâi tot textul și nimic nu se trimite singur.",
+        "data": {
+          "check_again": "Verifică din nou culorile (bifează și trimite)"
         }
       },
       "reauth": {
@@ -89,19 +105,25 @@
       "press_button": "{image}\n\nApasă butonul rotund de pe bridge-ul Hue. Configurarea continuă singură după apăsare (așteaptă cel mult 2 minute)."
     },
     "error": {
-      "tv_unreachable": "Televizorul nu a putut fi contactat sau asocierea nu a putut începe.",
-      "bad_pin": "Asocierea a eșuat (PIN greșit sau expirat). Introdu noul PIN afișat acum pe televizor.",
-      "hue_unreachable": "Bridge-ul Hue nu a putut fi contactat.",
-      "link_button": "Butonul bridge-ului nu a fost apăsat la timp.",
+      "bad_pin": "Asocierea a eșuat (PIN greșit sau expirat). Introdu PIN-ul afișat acum pe televizor; poate fi unul nou.",
+      "hue_unreachable": "Bridge-ul Hue nu răspunde. Verifică dacă are curent și cablu de rețea și dacă adresa lui este corectă.",
+      "link_button": "Butonul bridge-ului nu a fost apăsat la timp. Trimite, apoi apasă o dată butonul rotund de pe bridge.",
       "no_tv": "Alege un televizor din listă sau scrie adresa lui IP.",
       "no_bridge": "Alege un bridge Hue din listă sau scrie adresa lui IP.",
-      "tv_not_found": "Niciun televizor Philips compatibil nu răspunde la această adresă. Pornește televizorul și verifică adresa.",
-      "bridge_not_found": "Niciun bridge Hue compatibil nu răspunde la această adresă.",
-      "area_in_use": "Această zonă de divertisment este deja folosită de altă intrare."
+      "bridge_not_found": "Niciun bridge Hue nu răspunde la această adresă. Verifică dacă are curent și cablu de rețea și caută-i adresa în aplicația Hue.",
+      "area_in_use": "Această zonă de divertisment este deja folosită de altă intrare.",
+      "tv_not_compatible": "Acest televizor Philips nu oferă culorile Ambilight altor dispozitive, deci nu poate fi folosit.",
+      "only_black": "Televizorul răspunde, dar fără nicio culoare. Pune o imagine colorată pe televizor, asigură-te că Ambilight este pornit și verifică din nou. Poți și să termini acum și să încerci mai târziu.",
+      "no_colors": "Televizorul nu a dat culorile. Verifică din nou sau termină și trimite raportul din panou, ca să putem vedea ce se întâmplă.",
+      "tv_silent": "Nu răspunde nimic la această adresă a televizorului. Pornește televizorul (nu doar în standby), verifică adresa în setările lui de rețea și asigură-te că televizorul și Home Assistant sunt în aceeași rețea.",
+      "not_a_tv": "La această adresă există un dispozitiv, dar nu răspunde ca un televizor Philips Ambilight. Verifică adresa. Dacă este televizorul tău, pornește-l complet și încearcă din nou.",
+      "pair_failed": "Televizorul răspunde, dar asocierea nu a reușit. Scoate televizorul din priză un minut, pornește-l din nou și reîncearcă.",
+      "bridge_too_old": "Acest bridge Hue nu are streaming pentru divertisment. Este nevoie de un Hue Bridge v2 (pătrat) sau Bridge Pro.",
+      "no_areas": "Bridge-ul nu are încă o zonă de divertisment. Creează una în aplicația Hue (Setări, Zone de divertisment), adaugă luminile în ea, apoi trimite ca să verificăm din nou.",
+      "pair_busy": "Televizorul este încă ocupat cu o asociere anterioară și îi afișează PIN-ul. Închide mesajul de pe televizor sau așteaptă să dispară, apoi trimite din nou."
     },
     "abort": {
       "already_configured": "Această zonă de divertisment este deja configurată.",
-      "no_areas": "Bridge-ul nu are zone de divertisment. Creează mai întâi una în aplicația Hue.",
       "reauth_successful": "Asocierea a fost reînnoită.",
       "reconfigure_successful": "Setările au fost actualizate."
     }

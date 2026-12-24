@@ -561,3 +561,24 @@ async def test_devices_are_named_after_their_area_and_ids_stay(hass, integration
     await areas.async_set_area(hass, entry, "area-3")
     assert dr.async_get(hass).async_get(device.id).name == f"{areas.TITLE}Attic"
     assert hass.states.get(old.entity_id) is not None
+
+
+async def test_a_tv_that_answers_black_in_standby_and_hides_its_power_state(hass, integration):
+    """As a 65OLED934 does: no /powerstate, and only zeros while it is off."""
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    level, online = [], []
+
+    def get(self, url, **_):
+        if url.endswith("powerstate"):
+            return Mock(ok=False, status_code=404)
+        online.append(mgr.tv_online)
+        level.append(1)
+        value = 90 if 5 < len(level) <= 10 else 0  # off, then a picture, then a long time black
+        return Mock(status_code=200, text="", json=Mock(return_value={"layer1": {"left": {"0": {"r": value, "g": 0, "b": 0}}}}))
+
+    await poll(hass, mgr, get, 220)
+    assert not any(online[:6])  # black from the start: not switched on
+    assert all(online[7:180])  # a black scene of almost three minutes
+    assert not mgr.tv_online and mgr.tv_color is None

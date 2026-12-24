@@ -45,7 +45,7 @@ def _lights(hass: HomeAssistant) -> list[dict]:
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_colors, ws_connection_test, ws_import, ws_detect_rate, ws_set_auto, ws_pairs, ws_set_area):
+    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_colors, ws_connection_test, ws_report, ws_import, ws_detect_rate, ws_set_auto, ws_pairs, ws_set_area):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -305,6 +305,21 @@ async def ws_connection_test(hass, connection, msg):
         return connection.send_error(msg["id"], "busy", "A connection test is already running")
     try:
         result = await mgr.async_connection_test(msg["count"])
+    except Exception as exc:  # noqa: BLE001 - report any failure to the panel
+        return connection.send_error(msg["id"], "failed", str(exc))
+    connection.send_result(msg["id"], result)
+
+
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/report", vol.Optional("entry_id"): str})
+@websocket_api.async_response
+async def ws_report(hass, connection, msg):
+    mgr = _manager(hass, msg.get("entry_id"))
+    if not mgr:
+        return connection.send_error(msg["id"], "not_found", "Ambilight TV + Hue Sync is not configured")
+    if mgr._nettest_lock.locked():
+        return connection.send_error(msg["id"], "busy", "A connection test is already running")
+    try:
+        result = await mgr.async_report()
     except Exception as exc:  # noqa: BLE001 - report any failure to the panel
         return connection.send_error(msg["id"], "failed", str(exc))
     connection.send_result(msg["id"], result)

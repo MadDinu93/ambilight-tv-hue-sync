@@ -2,12 +2,14 @@
 
 import json
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 
-from custom_components.ambilight_hue_stream import const, manager, zones
+from custom_components.ambilight_hue_stream import api, const, manager, zones
 from custom_components.ambilight_hue_stream.diagnostics import _scrub
 from custom_components.ambilight_hue_stream.streamer import tone
+from custom_components.ambilight_hue_stream.tv import Tv
 
 ROOT = Path(__file__).parent.parent / "custom_components" / "ambilight_hue_stream"
 GAME = const.DEFAULT_PRESETS["game"]
@@ -134,3 +136,16 @@ def test_zones_follow_the_light_when_channels_are_renumbered():
     renumbered = [{"id": 0, "key": new}, {"id": 1, "key": a}, {"id": 2, "key": b}]
     assert manager.zones_by_light(zones, renumbered) == zones
     assert manager.zones_by_light({"0": 2}, []) == {"0": 2}  # the bridge was not read yet
+
+
+def test_pin_is_confirmed_in_the_format_every_tv_accepts(monkeypatch):
+    """The raw digest and "auth_appId": the only format known to work on Titan OS, and checked on a Google TV."""
+    post = Mock(return_value=Mock(status_code=200, json=lambda: {"error_id": "SUCCESS"}))
+    monkeypatch.setattr(api.requests, "post", post)
+    assert api.tv_pair_grant(Tv("192.0.2.1"), {"id": "me", "auth_key": "key", "timestamp": 12345}, "1234") == ("me", "key")
+    assert post.call_args.kwargs["json"]["auth"] == {
+        "auth_appId": "1",
+        "pin": "1234",
+        "auth_timestamp": 12345,
+        "auth_signature": "ejrvRUPRnMzhuGVJfwiNuOsecWg=",
+    }

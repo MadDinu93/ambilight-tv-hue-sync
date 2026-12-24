@@ -1,8 +1,9 @@
 """Connection quality test: what network delay can the lights expect?
 
-Three probes, all measured from Home Assistant:
+The probes, all measured from Home Assistant:
 * a ping to the TV (ICMP when `icmplib` is available, otherwise the time to open a TCP connection),
 * the TV's `/ambilight/measured` endpoint, the exact request the stream polls ~25 times a second,
+* for the report also both color lists of the TV, to see which one is usable (tv.check_colors),
 * a TCP connection to the Hue bridge (the stream itself is UDP, but the round trip is the same path).
 """
 
@@ -13,7 +14,8 @@ import socket
 import time
 
 import requests
-from requests.auth import HTTPDigestAuth
+
+from .tv import Tv, check_colors
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -76,10 +78,9 @@ def _tcp_times(host: str, port: int, count: int) -> list[float | None]:
     return out
 
 
-def _read_times(host: str, user: str, password: str, count: int) -> list[float | None]:
-    session = requests.Session()
-    session.auth, session.verify = HTTPDigestAuth(user, password), False
-    url = f"https://{host}:1926/6/ambilight/measured"
+def _read_times(tv: Tv, count: int) -> list[float | None]:
+    session = tv.session()
+    url = tv.url(f"ambilight/{tv.source}")
     out: list[float | None] = []
     try:
         session.get(url, timeout=3)  # warm-up: TLS handshake + digest negotiation are not part of a steady-state read
@@ -111,14 +112,15 @@ async def _icmp(host: str, count: int) -> list[float | None] | None:
     return None
 
 
-async def run(hass, tv_host: str, tv_user: str, tv_pass: str, bridge_host: str, count: int = 20) -> dict:
+async def run(hass, tv: Tv, bridge_host: str, count: int = 20, colors: bool = False) -> dict:
     count = max(5, min(50, int(count)))
-    icmp = await _icmp(tv_host, count)
+    icmp = await _icmp(tv.host, count)
     method = "icmp"
     if icmp is None:
         method = "tcp"
-        icmp = await hass.async_add_executor_job(_tcp_times, tv_host, 1926, count)
-    reads = await hass.async_add_executor_job(_read_times, tv_host, tv_user, tv_pass, count)
+        icmp = await hass.async_add_executor_job(_tcp_times, tv.host, tv.port, count)
+    reads = await hass.async_add_executor_job(_read_times, tv, count)
+    check = await hass.async_add_executor_job(check_colors, tv) if colors else None
     bridge = await hass.async_add_executor_job(_tcp_times, bridge_host, 443, count)
     tv_ping, tv_read, br = summarise(icmp), summarise(reads), summarise(bridge)
     return {
@@ -126,6 +128,7 @@ async def run(hass, tv_host: str, tv_user: str, tv_pass: str, bridge_host: str, 
         "tv_ping": {**tv_ping, "method": method},
         "tv_read": tv_read,
         "bridge": br,
+        **({"colors": check} if check else {}),
         "rating": rate(tv_read, tv_ping),
         "added_delay_ms": added_delay_ms(tv_read, br),
         "finished": time.time(),

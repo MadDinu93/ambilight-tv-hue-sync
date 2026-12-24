@@ -1,7 +1,8 @@
 """Find compatible Philips Ambilight TVs and Hue bridges on the local network (used by the config flow).
 
 Candidates come from mDNS, then each one is probed with a request that needs no authentication:
-* TV: `/6/system` (JointSpace). Compatible = HTTPS on port 1926, API 6 or newer and Ambilight reported.
+* TV: `/6/system` (JointSpace) with HTTPS on port 1926, then HTTP on port 1925 with older versions of the interface.
+  Compatible = it offers its Ambilight colors, after pairing with a PIN or without.
 * Hue bridge: `/api/config`. Compatible = a v2 bridge (BSB002 / BSB003).
 Everything is local; nothing is sent to the internet.
 """
@@ -15,9 +16,10 @@ import warnings
 from typing import Any
 
 import requests
-from urllib3.exceptions import InsecureRequestWarning
+from urllib3.exceptions import InsecureRequestWarning, NewConnectionError
 
 from . import hue_http
+from .tv import Tv, unauthorized
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -33,6 +35,8 @@ TV_SERVICES = (
 HUE_SERVICE = "_hue._tcp.local."
 HUE_V2_MODELS = ("BSB002", "BSB003")
 PROBE_TIMEOUT = 2.5
+# Where a TV may answer, most likely first: (scheme, port, versions of the interface). The first Android TVs have version 5.
+TV_INTERFACES = (("https", 1926, (6, 5)), ("http", 1925, (6, 5, 1)))
 
 
 # ---------------------------------------------------------------------------------------- mDNS
@@ -77,39 +81,113 @@ async def browse(azc: Any, types: tuple[str, ...], wait: float = 3.0) -> list[di
 
 
 # ----------------------------------------------------------------------------------------- probes
+def get(url: str) -> requests.Response:
+    with warnings.catch_warnings():  # the TV uses a self-signed certificate
+        warnings.simplefilter("ignore", InsecureRequestWarning)
+        return requests.get(url, verify=False, timeout=PROBE_TIMEOUT)
+
+
+def _nobody_there(exc: requests.RequestException) -> bool:
+    """Whether the port itself is closed, so that another path on it would not answer either."""
+    reason = getattr(exc.args[0], "reason", None) if exc.args else None
+    return isinstance(exc, requests.ConnectTimeout) or isinstance(reason, NewConnectionError)
+
+
+def _android(data: dict, featuring: dict) -> bool:
+    """Android and Google TVs start apps with an "intent", the others have a "browser". Those before 2019 (55PUS7181,
+    55PUS7600) do not tell the name of their system."""
+    if str(data.get("os_type") or "").lower().startswith(("msaf", "android")):
+        return True
+    return "intent" in str((featuring.get("jsonfeatures") or {}).get("activities"))
+
+
+def system_of(data: Any) -> dict[str, str] | None:
+    """The useful part of the answer to `/system`, or None when it is not from a Philips TV."""
+    if not isinstance(data, dict):
+        return None
+    api = data.get("api_version")
+    if not isinstance(api, dict):
+        if not any(k in data for k in ("menulanguage", "softwareversion", "softwareversion_encrypted")):
+            return None
+        api = {}  # the first versions of the interface do not tell
+    featuring = data.get("featuring") if isinstance(data.get("featuring"), dict) else {}
+    return {
+        "name": str(data.get("name") or ""),
+        "model": str(data.get("model") or ""),
+        # Google TVs tell their system at the top ("MSAF_2019_P"), Titan OS among the features ("Linux").
+        "platform": str(data.get("os_type") or (featuring.get("systemfeatures") or {}).get("os_type") or ""),
+        "android": _android(data, featuring),
+        "pairing": str((featuring.get("systemfeatures") or {}).get("pairing_type") or ""),
+        "api": f"{api.get('Major') or 0}.{api.get('Minor') or 0}" if api else "",
+        "ambilight": any(str(x).lower() == "ambilight" for x in (featuring.get("jsonfeatures") or {}).get("ambilight") or []),
+    }
+
+
+def read_system(tv: Tv) -> dict | None:
+    """The system info of a TV that is set up. None when it does not answer."""
+    try:
+        return system_of(get(tv.url("system")).json())
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def _colors_access(tv: Tv) -> str:
+    """How a TV reacts when it is asked for its colors without a pairing: "open", "pin" or "none"."""
+    try:
+        response = get(tv.url("ambilight/measured"))
+        if unauthorized(response):
+            return "pin"
+        return "open" if response.status_code == 200 and isinstance(response.json().get("layer1"), dict) else "none"
+    except (requests.RequestException, ValueError, AttributeError):
+        return "none"
+
+
 def probe_tv(host: str) -> dict | None:
-    """Ask a host for its JointSpace system info. None when it is not a Philips JointSpace TV."""
-    for scheme, port in (("https", 1926), ("http", 1925)):
-        try:
-            with warnings.catch_warnings():  # the TV uses a self-signed certificate
-                warnings.simplefilter("ignore", InsecureRequestWarning)
-                data = requests.get(f"{scheme}://{host}:{port}/6/system", verify=False, timeout=PROBE_TIMEOUT).json()
-        except (requests.RequestException, ValueError):
-            continue
-        if not isinstance(data, dict) or not isinstance(data.get("api_version"), dict):
-            continue
-        api = data["api_version"]
-        major = int(api.get("Major", 0) or 0)
-        ambilight = (data.get("featuring") or {}).get("jsonfeatures", {}).get("ambilight") or []
-        has_ambilight = any(str(x).lower() == "ambilight" for x in ambilight)
-        if scheme != "https" or port != 1926:
-            ok, reason = False, "answers on HTTP port 1925 only (older or TitanOS TV)"
-        elif major < 6:
-            ok, reason = False, f"JointSpace API {major} is older than 6"
-        elif not has_ambilight:
-            ok, reason = False, "does not report Ambilight"
-        else:
-            ok, reason = True, ""
-        return {
-            "host": host,
-            "name": data.get("name") or "",
-            "model": data.get("model") or "",
-            "platform": data.get("os_type") or "",
-            "api": f"{major}.{api.get('Minor', 0)}",
-            "compatible": ok,
-            "reason": reason,
-        }
-    return None
+    """Find out how a TV can be asked for its colors. None when nothing at this address is a Philips JointSpace TV."""
+    refused = None
+    for scheme, port, versions in TV_INTERFACES:
+        for version in versions:
+            tv = Tv(host, scheme=scheme, port=port, version=version)
+            try:
+                system = system_of(get(tv.url("system")).json())
+            except requests.JSONDecodeError:
+                continue
+            except requests.RequestException as exc:
+                if _nobody_there(exc):
+                    break
+                continue
+            except ValueError:
+                continue
+            if not system:
+                continue
+            access = _colors_access(tv)
+            if scheme == "https":
+                # The TV may be too busy (or asleep) to answer the second question; then its own list of features counts.
+                old = system["api"] and int(system["api"].split(".")[0]) < 6
+                ok = access == "open" or (system["ambilight"] and (not old or access == "pin"))
+                reason = "" if ok else f"JointSpace API {system['api']} is older than 6" if old else "does not report Ambilight"
+            else:
+                ok = access != "none"
+                reason = "" if ok else "does not offer its Ambilight colors to other devices"
+            tv.platform = system["platform"][:40]
+            tv.experimental = scheme != "https" or version != 6 or not system["android"]
+            info = {
+                "host": host,
+                "name": system["name"],
+                "model": system["model"],
+                "platform": tv.platform,
+                "api": system["api"] or str(version),
+                "compatible": ok,
+                "reason": reason,
+                "needs_pin": access != "open",
+                "experimental": tv.experimental,
+                # Nothing to remember for a Google TV: it is what every entry without this uses.
+                "tv_api": tv.saved() if tv.experimental else {},
+            }
+            if ok:
+                return info
+            refused = refused or info
+    return refused
 
 
 def _bridge_config(host: str) -> Any:
@@ -208,6 +286,8 @@ def tv_table(tvs: list[dict]) -> str:
     for d in tvs:
         details = " ".join(x for x in (d["model"], f"API {d['api']}", d["platform"]) if x)
         status = "Compatible" if d["compatible"] else f"Not supported: {d['reason']}"
+        if d["compatible"] and d.get("experimental"):
+            status = "Compatible (experimental)"
         rows.append(f"| {_cell(d['name'])} | {_cell(d['host'])} | {_cell(details)} | {_cell(status)} |")
     return "\n".join(rows)
 

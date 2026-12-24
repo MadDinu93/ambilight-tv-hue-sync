@@ -3,21 +3,30 @@
     "step": {
       "user": {
         "title": "Ambilight TV + Hue Sync",
-        "description": "Wähle den Philips-Fernseher und die Hue Bridge. Im Netzwerk gefundene Geräte (schalte den Fernseher zuerst ein):\n\n**Fernseher**\n\n{tv_table}\n\n**Hue Bridges**\n\n{bridge_table}\n\nWähle unten eines aus oder gib eine Adresse ein (eine eingegebene Adresse hat Vorrang vor der Auswahl). Android- / Google-TV-Geräte werden unterstützt; TitanOS-Fernseher sind ungetestet. Nach dem Absenden erscheint ein PIN auf dem Fernseher.",
+        "description": "Wähle den Philips-Fernseher und die Hue Bridge. Im Netzwerk gefundene Geräte (schalte den Fernseher zuerst ein):\n\n**Fernseher**\n\n{tv_table}\n\n**Hue Bridges**\n\n{bridge_table}\n\nWähle unten eines aus oder gib eine Adresse ein, wenn das Gerät nicht in der Liste steht. Android- / Google-TV-Geräte sind getestet; Fernseher mit Titan OS und ältere Geräte sind experimentell. Nach dem Absenden zeigen die meisten Fernseher einen PIN; lass den Fernseher so lange eingeschaltet.",
         "data": {
           "tv_choice": "Fernseher",
-          "tv_host": "IP-Adresse des Fernsehers (optional, hat Vorrang vor der Auswahl)",
+          "tv_host": "IP-Adresse des Fernsehers (nur wenn nicht in der Liste)",
           "hue_choice": "Hue Bridge",
-          "hue_host": "IP-Adresse der Hue Bridge (optional, hat Vorrang vor der Auswahl)",
+          "hue_host": "IP-Adresse der Hue Bridge (nur wenn nicht in der Liste)",
           "adb_source": "Sensor für die TV-Quelle über ADB (der Fernseher fragt einmal nach der Erlaubnis zum Debuggen)",
-          "rescan": "Netzwerk erneut scannen (anhaken und absenden)"
+          "rescan": "Netzwerk erneut scannen (anhaken und absenden)",
+          "report": "Einen Bericht über diesen Fernseher anzeigen, den du uns schicken kannst (anhaken und absenden; nichts wird von selbst verschickt)"
         }
       },
       "tv_pin": {
         "title": "Kopplung mit dem Fernseher",
         "description": "Gib den PIN ein, der auf dem Fernseher angezeigt wird.",
         "data": {
-          "pin": "PIN"
+          "pin": "PIN",
+          "report": "Einen Bericht über diesen Fernseher anzeigen, den du uns schicken kannst (anhaken und absenden; nichts wird von selbst verschickt)"
+        }
+      },
+      "setup_report": {
+        "title": "Bericht über deinen Fernseher",
+        "description": "Das hat der Fernseher geantwortet. Du kannst den Bericht [als neues Issue auf GitHub öffnen]({link}) (dafür ist ein Konto nötig, und das Issue ist öffentlich) oder den Text unten kopieren und anders senden. Nichts wird von selbst gesendet.\n\n**Im Bericht:** wo die Einrichtung stehen blieb und was die Kopplung ergab, Modell und System des Fernsehers, seine Antwort auf jede Anfrage sowie die Versionen der Integration und von Home Assistant.\n\n**Nie im Bericht:** Passwörter, PIN, Schlüssel, IP-Adressen, Seriennummern und Namen.\n\nAbsenden führt nur zur Einrichtung zurück, der Bericht wird dabei nicht verschickt.",
+        "data": {
+          "report_text": "Bericht"
         }
       },
       "hue_link": {
@@ -32,6 +41,13 @@
         "description": "Wähle den Entertainment-Bereich mit den Hue-Lampen für diesen Fernseher. Ein Bereich mit einem Fernseher hinter dem Namen wird bereits von diesem verwendet.",
         "data": {
           "entertainment_id": "Entertainment-Bereich"
+        }
+      },
+      "experimental": {
+        "title": "Noch etwas zu deinem Fernseher",
+        "description": "Fast fertig: Sende dieses Formular ab, um die Einrichtung abzuschließen. Die Unterstützung für diese Art von Fernseher ist **experimentell**: Titan OS und ältere Geräte konnten wir nicht testen, deshalb hilft uns deine Erfahrung.\n\n**Farbprüfung, gerade eben**\n\n{details}\n\nFür eine aussagekräftige Prüfung sollte der Fernseher ein buntes Bild zeigen. Wenn sich etwas seltsam verhält, aber auch wenn alles gut funktioniert, sag uns bitte Bescheid: Öffne *Ambilight TV + Hue Sync* in der Seitenleiste, öffne *Bericht über deinen Fernseher* und wähle *Bericht erstellen*.\n\n**Im Bericht:** Modell und System des Fernsehers, sein Ambilight-Modus, seine Farben und Geschwindigkeit, ein Verbindungstest, die Einstellungen und der letzte Fehler der Synchronisierung, die Anzahl der Lampen, das Modell der Bridge sowie die Versionen der Integration und von Home Assistant.\n\n**Nie im Bericht:** Passwörter, PIN, Schlüssel, IP-Adressen, Seriennummern und die Namen von Fernseher, Lampen oder Bridge. Du siehst zuerst den ganzen Text, und nichts wird von selbst gesendet.",
+        "data": {
+          "check_again": "Farben noch einmal prüfen (ankreuzen und absenden)"
         }
       },
       "reauth": {
@@ -89,19 +105,25 @@
       "press_button": "{image}\n\nDrücke die runde Link-Taste an der Hue Bridge. Danach geht es automatisch weiter (Wartezeit bis zu 2 Minuten)."
     },
     "error": {
-      "tv_unreachable": "Der Fernseher ist nicht erreichbar oder die Kopplung konnte nicht gestartet werden.",
-      "bad_pin": "Kopplung fehlgeschlagen (falscher oder abgelaufener PIN). Gib den neuen PIN ein, den der Fernseher jetzt anzeigt.",
-      "hue_unreachable": "Die Hue Bridge ist nicht erreichbar.",
-      "link_button": "Die Link-Taste wurde nicht rechtzeitig gedrückt.",
+      "bad_pin": "Kopplung fehlgeschlagen (falscher oder abgelaufener PIN). Gib den PIN ein, den der Fernseher jetzt anzeigt; es kann ein neuer sein.",
+      "hue_unreachable": "Die Hue Bridge antwortet nicht. Prüfe, ob sie Strom und ein Netzwerkkabel hat und ob ihre Adresse stimmt.",
+      "link_button": "Die Link-Taste wurde nicht rechtzeitig gedrückt. Sende ab und drücke dann einmal die runde Taste auf der Bridge.",
       "no_tv": "Wähle einen Fernseher aus der Liste oder gib seine IP-Adresse ein.",
       "no_bridge": "Wähle eine Hue Bridge aus der Liste oder gib ihre IP-Adresse ein.",
-      "tv_not_found": "Unter dieser Adresse antwortet kein kompatibler Philips-Fernseher. Schalte den Fernseher ein und prüfe die Adresse.",
-      "bridge_not_found": "Unter dieser Adresse antwortet keine kompatible Hue Bridge.",
-      "area_in_use": "Dieser Entertainment-Bereich wird bereits von einem anderen Eintrag verwendet."
+      "bridge_not_found": "Unter dieser Adresse antwortet keine Hue Bridge. Prüfe, ob sie Strom und ein Netzwerkkabel hat, und sieh in der Hue-App nach ihrer Adresse.",
+      "area_in_use": "Dieser Entertainment-Bereich wird bereits von einem anderen Eintrag verwendet.",
+      "tv_not_compatible": "Dieser Philips-Fernseher gibt seine Ambilight-Farben nicht an andere Geräte weiter und kann daher nicht verwendet werden.",
+      "only_black": "Der Fernseher antwortet, aber ohne jede Farbe. Zeige ein buntes Bild, stelle sicher, dass Ambilight eingeschaltet ist, und prüfe noch einmal. Du kannst auch abschließen und es später versuchen.",
+      "no_colors": "Der Fernseher hat seine Farben nicht geliefert. Prüfe noch einmal, oder schließe ab und sende den Bericht aus dem Panel, damit wir uns das ansehen können.",
+      "tv_silent": "Unter dieser Adresse des Fernsehers antwortet nichts. Schalte den Fernseher ein (nicht nur Standby), prüfe die Adresse in seinen Netzwerkeinstellungen und stelle sicher, dass Fernseher und Home Assistant im selben Netzwerk sind.",
+      "not_a_tv": "Unter dieser Adresse ist ein Gerät, aber es antwortet nicht wie ein Philips-Ambilight-Fernseher. Prüfe die Adresse. Wenn es dein Fernseher ist, schalte ihn ganz ein und versuche es noch einmal.",
+      "pair_failed": "Der Fernseher antwortet, aber die Kopplung hat nicht geklappt. Zieh für eine Minute den Netzstecker des Fernsehers, schalte ihn wieder ein und versuche es noch einmal.",
+      "bridge_too_old": "Diese Hue Bridge kann kein Entertainment-Streaming. Nötig ist eine Hue Bridge v2 (eckig) oder Bridge Pro.",
+      "no_areas": "Die Bridge hat noch keinen Entertainment-Bereich. Lege einen in der Hue-App an (Einstellungen, Entertainment-Bereiche), füge deine Lampen hinzu und sende dann ab, um noch einmal nachzusehen.",
+      "pair_busy": "Der Fernseher ist noch mit einer früheren Kopplung beschäftigt und zeigt deren PIN. Schließe diese Meldung am Fernseher oder warte, bis sie verschwindet, und sende dann noch einmal ab."
     },
     "abort": {
       "already_configured": "Dieser Entertainment-Bereich ist bereits eingerichtet.",
-      "no_areas": "Die Bridge hat keine Entertainment-Bereiche. Lege zuerst einen in der Hue-App an.",
       "reauth_successful": "Die Kopplung wurde erneuert.",
       "reconfigure_successful": "Die Einstellungen wurden aktualisiert."
     }

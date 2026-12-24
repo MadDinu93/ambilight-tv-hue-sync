@@ -6,6 +6,7 @@ CONF_TV_HOST = "tv_host"
 CONF_TV_NAME = "tv_name"  # as the TV calls itself, for the panel
 CONF_TV_USER = "tv_user"
 CONF_TV_PASS = "tv_pass"
+CONF_TV_API = "tv_api"  # how to talk to a TV that is not a Google TV (see tv.py); missing for the others
 CONF_HUE_HOST = "hue_host"
 CONF_HUE_USER = "hue_user"
 CONF_HUE_CLIENTKEY = "hue_clientkey"
@@ -86,6 +87,8 @@ TV_COLOR_SENSOR_S = 10  # the TV color sensor changes at most this often: every 
 INPUT_SETTLE_S = 2
 INPUT_LEAVE_HDMI_S = 15
 CHANNEL_REFRESH_S = 30  # how often the light positions are re-read from the bridge (while streaming or the panel is open)
+POWER_MISSING_S = 60  # a TV that does not tell its power state is not asked for it again for this long
+BLACK_OFF_S = 180  # such a TV may keep answering in standby, with only black: after this long it counts as off
 POWER_CHECK_S = 5  # while streaming: how often the TV is asked whether it went to standby
 AUTO_RETRY_S = (15, 30, 60, 120, 300)  # pauses between attempts when an automatic start did not get through
 # Emulation of the TV's Follow video styles.

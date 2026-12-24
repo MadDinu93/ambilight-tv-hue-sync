@@ -17,7 +17,7 @@ KEY = {"username": "hueuser", "clientkey": "00" * 16, "appid": "appid"}
 
 
 @pytest.fixture
-def devices(hass):
+async def devices(hass):
     """A TV and a bridge that accept everything; tests change the answers."""
     hass.http = Mock(async_register_static_paths=AsyncMock())
     with (
@@ -36,6 +36,7 @@ def devices(hass):
     ):
         hass.config.components.update({"http", "frontend", "panel_custom", "websocket_api"})
         yield Mock(request=request, grant=grant, areas=areas, fingerprint=fingerprint)
+        await hass.async_block_till_done()  # a reload that still runs must not meet the real setup
 
 
 async def to_pin(hass):
@@ -113,7 +114,7 @@ async def test_another_tv_is_suggested_on_the_same_bridge(hass, devices):
     devices_found = {"tvs": found(DATA["tv_host"], "192.0.2.11"), "bridges": found("192.0.2.30", DATA["hue_host"])}
     with patch(f"{PKG}.discovery.async_discover", AsyncMock(return_value=devices_found)):
         result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": SOURCE_USER})
-    chosen = {str(k): k.default() for k in result["data_schema"].schema}
+    chosen = {str(k): k.default() for k in result["data_schema"].schema if str(k).endswith("_choice")}
     assert (chosen["tv_choice"], chosen["hue_choice"]) == ("192.0.2.11", DATA["hue_host"])
 
 

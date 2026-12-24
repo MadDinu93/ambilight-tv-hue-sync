@@ -3,21 +3,30 @@
     "step": {
       "user": {
         "title": "Ambilight TV + Hue Sync",
-        "description": "Elige el televisor Philips y el puente Hue que quieres usar. Dispositivos encontrados en tu red (enciende primero el televisor):\n\n**Televisores**\n\n{tv_table}\n\n**Puentes Hue**\n\n{bridge_table}\n\nElige uno abajo o escribe una dirección (una dirección escrita tiene prioridad sobre la selección). Se admiten televisores Android / Google TV; los televisores con TitanOS no se han probado. Tras enviar, aparecerá un PIN en el televisor.",
+        "description": "Elige el televisor Philips y el puente Hue que quieres usar. Dispositivos encontrados en tu red (enciende primero el televisor):\n\n**Televisores**\n\n{tv_table}\n\n**Puentes Hue**\n\n{bridge_table}\n\nElige uno abajo o escribe una dirección si no aparece en la lista. Los televisores Android / Google TV están probados; los de Titan OS y los más antiguos son experimentales. Tras enviar, la mayoría de los televisores muestra un PIN; deja el televisor encendido mientras tanto.",
         "data": {
           "tv_choice": "Televisor",
-          "tv_host": "Dirección IP del televisor (opcional, tiene prioridad sobre la selección)",
+          "tv_host": "Dirección IP del televisor (solo si no aparece en la lista)",
           "hue_choice": "Puente Hue",
-          "hue_host": "Dirección IP del puente Hue (opcional, tiene prioridad sobre la selección)",
+          "hue_host": "Dirección IP del puente Hue (solo si no aparece en la lista)",
           "adb_source": "Sensor de la fuente de TV mediante ADB (el televisor pide una vez permiso para depurar)",
-          "rescan": "Volver a escanear la red (marca y envía)"
+          "rescan": "Volver a escanear la red (marca y envía)",
+          "report": "Mostrar un informe sobre este televisor que puedes enviarnos (marca y continúa; nada se envía por sí solo)"
         }
       },
       "tv_pin": {
         "title": "Emparejamiento con el televisor",
         "description": "Introduce el PIN que muestra el televisor.",
         "data": {
-          "pin": "PIN"
+          "pin": "PIN",
+          "report": "Mostrar un informe sobre este televisor que puedes enviarnos (marca y continúa; nada se envía por sí solo)"
+        }
+      },
+      "setup_report": {
+        "title": "Informe sobre tu televisor",
+        "description": "Esto es lo que respondió el televisor. Puedes [abrirlo como un issue nuevo en GitHub]({link}) (se necesita una cuenta y el issue es público), o copiar el texto de abajo y enviarlo de otra forma. Nada se envía por sí solo.\n\n**En el informe:** dónde se detuvo la configuración y qué respondió el emparejamiento, el modelo y el sistema del televisor, su respuesta a cada petición y las versiones de la integración y de Home Assistant.\n\n**Nunca en el informe:** contraseñas, PIN, claves, direcciones IP, números de serie ni nombres.\n\nEl botón de abajo solo te devuelve a la configuración, no envía el informe.",
+        "data": {
+          "report_text": "Informe"
         }
       },
       "hue_link": {
@@ -32,6 +41,13 @@
         "description": "Elige el área de entretenimiento con las luces Hue de este televisor. Un área con un televisor detrás del nombre ya la usa ese televisor.",
         "data": {
           "entertainment_id": "Área de entretenimiento"
+        }
+      },
+      "experimental": {
+        "title": "Algo más sobre tu televisor",
+        "description": "Casi listo: envía esta pantalla para terminar la configuración. La compatibilidad con este tipo de televisor es **experimental**: no hemos podido probar los de Titan OS ni los más antiguos, así que tu experiencia nos ayuda.\n\n**Comprobación de colores, ahora mismo**\n\n{details}\n\nPara que la comprobación sea útil, pon una imagen colorida en el televisor. Si algo se comporta de forma extraña, o si todo funciona bien, cuéntanoslo: abre *Ambilight TV + Hue Sync* en la barra lateral, abre *Informe sobre tu televisor* y elige *Crear el informe*.\n\n**En el informe:** el modelo y el sistema del televisor, su modo Ambilight, sus colores y velocidad, una prueba de conexión, los ajustes y el último error de la sincronización, el número de luces, el modelo del puente y las versiones de la integración y de Home Assistant.\n\n**Nunca en el informe:** contraseñas, PIN, claves, direcciones IP, números de serie ni los nombres del televisor, las luces o el puente. Primero ves todo el texto y nada se envía por sí solo.",
+        "data": {
+          "check_again": "Comprobar los colores otra vez (márcalo y envía)"
         }
       },
       "reauth": {
@@ -89,19 +105,25 @@
       "press_button": "{image}\n\nPulsa el botón redondo del puente Hue. Después la configuración continúa sola (espera hasta 2 minutos)."
     },
     "error": {
-      "tv_unreachable": "No se pudo conectar con el televisor ni iniciar el emparejamiento.",
-      "bad_pin": "Error de emparejamiento (PIN incorrecto o caducado). Introduce el nuevo PIN que muestra ahora el televisor.",
-      "hue_unreachable": "No se pudo conectar con el puente Hue.",
-      "link_button": "No se pulsó el botón del puente a tiempo.",
+      "bad_pin": "Error de emparejamiento (PIN incorrecto o caducado). Introduce el PIN que muestra ahora el televisor; puede ser uno nuevo.",
+      "hue_unreachable": "El puente Hue no responde. Comprueba que tiene corriente y cable de red y que su dirección es correcta.",
+      "link_button": "No se pulsó el botón del puente a tiempo. Envía y después pulsa una vez el botón redondo del puente.",
       "no_tv": "Elige un televisor de la lista o escribe su dirección IP.",
       "no_bridge": "Elige un puente Hue de la lista o escribe su dirección IP.",
-      "tv_not_found": "Ningún televisor Philips compatible responde en esta dirección. Enciende el televisor y revisa la dirección.",
-      "bridge_not_found": "Ningún puente Hue compatible responde en esta dirección.",
-      "area_in_use": "Otra entrada ya usa esta área de entretenimiento."
+      "bridge_not_found": "Ningún puente Hue responde en esta dirección. Comprueba que tiene corriente y cable de red, y busca su dirección en la aplicación Hue.",
+      "area_in_use": "Otra entrada ya usa esta área de entretenimiento.",
+      "tv_not_compatible": "Este televisor Philips no ofrece sus colores Ambilight a otros dispositivos, así que no se puede usar.",
+      "only_black": "El televisor responde, pero sin ningún color. Pon una imagen colorida, asegúrate de que Ambilight está encendido y vuelve a comprobar. También puedes terminar y probar más tarde.",
+      "no_colors": "El televisor no dio sus colores. Vuelve a comprobar, o termina y envía el informe desde el panel para que podamos revisarlo.",
+      "tv_silent": "Nada responde en esta dirección del televisor. Enciende el televisor (no solo en espera), revisa la dirección en sus ajustes de red y asegúrate de que el televisor y Home Assistant están en la misma red.",
+      "not_a_tv": "Hay un dispositivo en esta dirección, pero no responde como un televisor Philips Ambilight. Revisa la dirección. Si es tu televisor, enciéndelo del todo y vuelve a intentarlo.",
+      "pair_failed": "El televisor responde, pero el emparejamiento no funcionó. Desenchufa el televisor un minuto, vuelve a encenderlo e inténtalo otra vez.",
+      "bridge_too_old": "Este puente Hue no admite la transmisión de entretenimiento. Se necesita un Hue Bridge v2 (cuadrado) o un Bridge Pro.",
+      "no_areas": "El puente todavía no tiene un área de entretenimiento. Crea una en la aplicación Hue (Ajustes, Áreas de entretenimiento), añade tus luces y envía para volver a comprobarlo.",
+      "pair_busy": "El televisor sigue ocupado con un emparejamiento anterior y muestra su PIN. Cierra ese mensaje en el televisor o espera a que desaparezca y envía de nuevo."
     },
     "abort": {
       "already_configured": "Esta área de entretenimiento ya está configurada.",
-      "no_areas": "El puente no tiene áreas de entretenimiento. Crea una primero en la aplicación Hue.",
       "reauth_successful": "Se renovó el emparejamiento.",
       "reconfigure_successful": "Se actualizaron los ajustes."
     }

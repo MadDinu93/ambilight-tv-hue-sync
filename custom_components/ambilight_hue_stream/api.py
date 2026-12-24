@@ -1,4 +1,4 @@
-"""Blocking helpers for the Philips TV (JointSpace v6) and the Hue bridge (CLIP v2).
+"""Blocking helpers for the Philips TV (JointSpace) and the Hue bridge (CLIP v2).
 
 All functions here do network I/O and must run in the executor.
 """
@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import hmac
+import re
 import secrets
 import string
 import warnings
@@ -16,6 +17,7 @@ import requests
 from requests.auth import HTTPDigestAuth
 
 from . import hue_http
+from .tv import Tv
 
 warnings.filterwarnings("ignore", message="Unverified HTTPS request")
 
@@ -29,6 +31,10 @@ class ApiError(Exception):
     """Raised when the TV or bridge rejects a request."""
 
 
+class PairingBusy(ApiError):
+    """The TV still shows the PIN of an earlier request and gives no other one."""
+
+
 def _device(dev_id: str) -> dict:
     return {
         "device_name": "Home Assistant Ambilight TV + Hue Sync",
@@ -40,36 +46,50 @@ def _device(dev_id: str) -> dict:
     }
 
 
-def tv_pair_request(host: str) -> dict:
+def _answer(response: requests.Response) -> tuple[dict, str]:
+    """What the TV says about the pairing, and that in a few words. Those have no key, PIN or id in them."""
+    try:
+        data = response.json()
+    except ValueError:
+        data = None
+    data = data if isinstance(data, dict) else {}
+    return data, f"HTTP {response.status_code}, {re.sub(r'[^A-Za-z_]', '', str(data.get('error_id') or ''))[:40] or 'no reason given'}"
+
+
+def tv_pair_request(tv: Tv) -> dict:
     dev_id = "".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(16))
-    r = requests.post(
-        f"https://{host}:1926/6/pair/request",
+    r, said = _answer(requests.post(
+        tv.url("pair/request"),
         json={"scope": ["read", "write", "control"], "device": _device(dev_id)},
         verify=False,
         timeout=10,
-    ).json()
-    if r.get("error_id") != "SUCCESS":
-        raise ApiError(f"pair request failed: {r}")
+    ))
+    if r.get("error_id") == "CONCURRENT_PAIRING":
+        raise PairingBusy(f"pair request failed: {said}")
+    if r.get("error_id") != "SUCCESS" or not r.get("auth_key") or "timestamp" not in r:
+        raise ApiError(f"pair request failed: {said}")
     return {"id": dev_id, "auth_key": r["auth_key"], "timestamp": r["timestamp"]}
 
 
-def tv_pair_grant(host: str, pairing: dict, pin: str) -> tuple[str, str]:
+def tv_pair_grant(tv: Tv, pairing: dict, pin: str) -> tuple[str, str]:
+    # The raw digest and "auth_appId", as Home Assistant's own Philips TV integration sends them: a Google TV also
+    # accepted the hex digest and "auth_AppId", but Titan OS TVs are only known to work with this.
     sig = base64.b64encode(
-        hmac.new(_PAIR_SECRET, f"{pairing['timestamp']}{pin}".encode(), hashlib.sha1).hexdigest().encode()
+        hmac.new(_PAIR_SECRET, f"{pairing['timestamp']}{pin}".encode(), hashlib.sha1).digest()
     ).decode()
     body = {
-        "auth": {"auth_AppId": "1", "pin": pin, "auth_timestamp": pairing["timestamp"], "auth_signature": sig},
+        "auth": {"auth_appId": "1", "pin": pin, "auth_timestamp": pairing["timestamp"], "auth_signature": sig},
         "device": _device(pairing["id"]),
     }
-    r = requests.post(
-        f"https://{host}:1926/6/pair/grant",
+    r, said = _answer(requests.post(
+        tv.url("pair/grant"),
         json=body,
         verify=False,
         timeout=10,
         auth=HTTPDigestAuth(pairing["id"], pairing["auth_key"]),
-    )
-    if r.status_code != 200 or r.json().get("error_id") != "SUCCESS":
-        raise ApiError(f"pair grant failed: {r.status_code} {r.text}")
+    ))
+    if r.get("error_id") != "SUCCESS":
+        raise ApiError(f"pair grant failed: {said}")
     return pairing["id"], pairing["auth_key"]
 
 

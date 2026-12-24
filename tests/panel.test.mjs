@@ -6,7 +6,7 @@ import test from "node:test";
 let Panel;
 const alerts = [];
 globalThis.HTMLElement = class { attachShadow() { this.shadowRoot = { getElementById: () => null, querySelector: () => null }; } };
-globalThis.customElements = { define: (_, cls) => { Panel = cls; } };
+globalThis.customElements = { get: () => undefined, define: (_, cls) => { Panel = cls; } };
 globalThis.alert = (m) => alerts.push(m);
 globalThis.confirm = () => true;
 const FRONTEND = new URL("../custom_components/ambilight_hue_stream/frontend/", import.meta.url);
@@ -268,4 +268,54 @@ test("the panel shows which TV drives which area, and swaps them after asking", 
   globalThis.window = { dispatchEvent: (e) => went.push(e.type) };
   await add.onclick();
   assert.deepEqual(went, ["/config/integrations/dashboard/add?domain=ambilight_hue_stream", "location-changed"]);
+});
+
+test("the report is shown in full before it is sent, and goes to GitHub only", () => {
+  const p = open();
+  const list = (status) => ({ status, pixels: 21, max: 80, changing: true });
+  const report = "Method: https, port 1926 <b>";
+  const html = p._reportHtml({ colors: { measured: list("black"), processed: list("colors") }, report });
+  assert.match(html, /only gives the colors of its own Ambilight/);
+  assert.match(html, /<pre id="report">Method: https, port 1926 &lt;b&gt;<\/pre>/);
+  assert.match(html, /no passwords, PIN, keys, IP addresses/);
+  const url = new URL(html.match(/href="([^"]*)"/)[1].replaceAll("&amp;", "&"));
+  assert.equal(url.origin + url.pathname, "https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/new");
+  assert.ok(url.searchParams.get("body").includes("```\n" + report + "\n```"));
+  assert.match(p._reportHtml({ colors: { measured: list("black"), processed: list("black") }, report }), /everything is black/);
+  assert.match(p._reportHtml({ colors: { measured: list("refused"), processed: list("no_answer") }, report }), /did not give its Ambilight colors/);
+});
+
+test("the note about experimental support is only there for such a TV, and stays closed", () => {
+  const p = open();
+  const stored = {}, buttons = [{ dataset: { act: "close" } }];
+  globalThis.localStorage = { getItem: (k) => stored[k] ?? null, setItem: (k, v) => { stored[k] = v; } };
+  const el = { innerHTML: "", querySelectorAll: () => buttons };
+  p.shadowRoot.getElementById = (id) => (id === "notes" ? el : null);
+  p._renderNotes();
+  assert.doesNotMatch(el.innerHTML, /note/);
+  p._state = state(undefined, { experimental: true, no_colors: true, entry_id: "one" });
+  p._renderNotes();
+  assert.match(el.innerHTML, /is experimental/);
+  buttons[0].onclick();
+  assert.doesNotMatch(el.innerHTML, /is experimental/);
+  assert.match(el.innerHTML, /not shown a single color/); // a problem is not hidden with it
+  const later = open();
+  later.shadowRoot.getElementById = p.shadowRoot.getElementById;
+  later._state = p._state;
+  later._renderNotes();
+  assert.doesNotMatch(el.innerHTML, /is experimental/);
+});
+
+test("a preset that follows the TV's style shows everything of its own that applies, the delay too", () => {
+  const p = open();
+  const fields = (more) => {
+    const el = { innerHTML: "", querySelector: (q) => (q === "#smode" ? null : {}), querySelectorAll: () => [] };
+    p.shadowRoot.getElementById = (id) => (id === "editor" ? el : null);
+    p._renderEditorHead = p._renderNativeZones = () => {};
+    p._draft = preset("A", { zone_mode: "native", dark_content: "off", min_brightness: 0, native_delay: 40, ...more });
+    Panel.prototype._renderEditor.call(p);
+    return [...el.innerHTML.matchAll(/data-k="(\w+)"/g)].map((m) => m[1]);
+  };
+  assert.deepEqual(fields({ source: "tv_style" }).sort(), ["brightness", "min_brightness", "native_delay"]);
+  assert.ok(fields({ source: "video" }).includes("native_delay"));
 });
