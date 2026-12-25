@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, Mock, patch
 
 import pytest
 import requests
+import voluptuous as vol
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import callback
 from homeassistant.exceptions import ServiceValidationError
@@ -17,11 +18,12 @@ from pytest_homeassistant_custom_component.common import async_fire_time_changed
 
 from custom_components.ambilight_hue_stream import areas, websocket
 from custom_components.ambilight_hue_stream.diagnostics import async_get_config_entry_diagnostics
-from custom_components.ambilight_hue_stream.manager import _clean_preset
+from custom_components.ambilight_hue_stream.manager import Manager, _clean_preset
 
 from .conftest import PKG, make_entry, until
 from .test_logic import ring
 
+LOOK_FOR_TV = Manager._look_for_tv  # the fixture replaces it
 LIGHT = {"entity_id": "light.lamp", "update_hz": 10}
 
 
@@ -700,3 +702,197 @@ async def test_a_running_light_gets_settings_changed_in_another_preset(hass, int
     await until(lambda: mgr._extra_task)
     mgr.save_preset("movie", {**mgr.presets["movie"], "extra_lights": [{**LIGHT, "update_hz": 3}]})
     await until(lambda: mgr._extra_driven and mgr._extra_driven[0]["update_hz"] == 3)
+
+
+# ---------------------------------------------------------------- a TV with a new IP address
+@pytest.mark.parametrize(("answer", "searches"), [("none", True), ("standby", False), ("wakes", False)])
+async def test_a_tv_that_does_not_answer_at_all_is_looked_for(hass, integration, answer, searches):
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr, asked = entry.runtime_data, []
+
+    def get(self, url, **_):
+        asked.append(url)
+        if answer == "none" or (answer == "wakes" and len(asked) % 3):
+            raise requests.ConnectTimeout
+        return Mock(ok=True, status_code=200, json=Mock(return_value={"powerstate": "Standby"}))
+
+    pauses = await poll(hass, mgr, get, 20)
+    looked = mgr._look_for_tv.call_count
+    assert looked > 0 if searches else looked == 0
+    assert looked <= sum(pauses) / 60 + 1
+
+
+async def test_the_new_address_of_the_tv_is_saved_and_used(hass, integration):
+    entry = make_entry(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    find = AsyncMock(side_effect=[(None, {"192.0.2.50"}), OSError, ("192.0.2.77", set())])
+    with patch(f"{PKG}.manager.discovery.async_find_tv", find), patch("homeassistant.components.zeroconf.async_get_async_instance", AsyncMock()):
+        await LOOK_FOR_TV(mgr)
+        await LOOK_FOR_TV(mgr)
+        assert entry.data["tv_host"] == "192.0.2.10"
+        await LOOK_FOR_TV(mgr)
+        await hass.async_block_till_done()
+    assert find.call_args[0][3] == {"192.0.2.50"}  # not asked again
+    assert entry.data["tv_host"] == "192.0.2.77" and entry.data["tv_user"] == "tvuser"
+    assert entry.runtime_data is not mgr and entry.runtime_data.streamer.tv.host == "192.0.2.77"
+
+
+# ---------------------------------------------------------------- a paused film
+@pytest.fixture
+def quick_pause():
+    with patch(f"{PKG}.manager.PAUSE_DELAY_S", 0.05):
+        yield
+
+
+async def with_players(hass, **kwargs):
+    entry = make_entry(hass, options={"pause_players": ["media_player.box", "media_player.kodi"], "pause_brightness": 30}, **kwargs)
+    await hass.config_entries.async_setup(entry.entry_id)
+    return entry.runtime_data
+
+
+async def test_lights_react_to_a_pause(hass, integration, quick_pause):
+    mgr = await with_players(hass)
+    paused = lambda: mgr.settings["pause"]["on"]  # noqa: E731
+    assert mgr.settings["pause"] == {"on": False, "before": False, "fixed": None, "brightness": 30, "saturation": 80}
+    hass.states.async_set("media_player.box", "paused")
+    await hass.async_block_till_done()
+    assert not paused()
+    hass.states.async_set("media_player.box", "playing")  # it only skipped
+    await asyncio.sleep(0.1)
+    assert not paused()
+    hass.states.async_set("media_player.box", "paused")
+    await until(paused)
+    hass.states.async_set("media_player.kodi", "playing")  # another one plays
+    await hass.async_block_till_done()
+    assert not paused()
+    hass.states.async_set("media_player.kodi", "idle")
+    await until(paused)
+    mgr.activate("movie")
+    assert paused() and mgr.settings["brightness"] == mgr.presets["movie"]["brightness"]
+    hass.states.async_set("media_player.box", "unavailable")
+    await hass.async_block_till_done()
+    assert not paused()
+
+
+async def test_a_box_left_paused_on_another_input_does_not_count(hass, integration, quick_pause, quick_inputs):
+    mgr = await with_players(hass)
+    mgr.on_tv_source("hdmi1")
+    hass.states.async_set("media_player.box", "paused")
+    await until(lambda: mgr._paused)
+    mgr.on_tv_source("hdmi2")
+    await until(lambda: not mgr._paused)
+    hass.states.async_set("media_player.box", "paused", {"media_position": 5})
+    await asyncio.sleep(0.1)
+    assert not mgr._paused
+    hass.states.async_set("media_player.box", "playing")
+    hass.states.async_set("media_player.box", "paused")
+    await until(lambda: mgr._paused)
+
+
+async def test_pause_is_set_from_the_panel(hass, integration, quick_pause):
+    entry = make_entry(hass, options={"auto_mode": "tv_on"})
+    await hass.config_entries.async_setup(entry.entry_id)
+    mgr = entry.runtime_data
+    registry = er.async_get(hass)
+    remote = registry.async_get_or_create("media_player", "androidtv_remote", "1", suggested_object_id="tv").entity_id
+    hass.states.async_set(remote, "on", {"supported_features": 1})
+    hass.states.async_set("media_player.kodi", "paused", {"friendly_name": "Kodi"})
+    hass.states.async_set("media_player.apple", "idle", {"friendly_name": "Apple TV", "supported_features": 1 | 16384})
+    hass.states.async_set("media_player.radio", "idle", {"supported_features": 4})
+    gone = registry.async_get_or_create("media_player", "music_assistant", "1", suggested_object_id="gone").entity_id
+    hass.states.async_set(gone, "unavailable", {"friendly_name": "Gone", "supported_features": 1})
+    assert [c["name"] for c in mgr.pause_status()["choices"]] == ["Apple TV", "Kodi"]
+    mgr.set_pause(players=[gone])  # a chosen one stays in the list
+    assert mgr.pause_status()["choices"][1] == {"entity_id": gone, "name": "Gone", "source": "music_assistant"}
+    connection = Mock()
+    call = websocket.ws_set_pause.__wrapped__ if hasattr(websocket.ws_set_pause, "__wrapped__") else websocket.ws_set_pause
+    call(hass, connection, {"id": 1, "type": "x", "players": ["media_player.kodi"], "brightness": 25})
+    await until(lambda: mgr._paused)
+    assert connection.send_result.called
+    assert mgr.settings["pause"] == {"on": True, "before": False, "fixed": None, "brightness": 25, "saturation": 80}
+    # The form under Configure does not know these options, and must not lose them.
+    flow = await hass.config_entries.options.async_init(entry.entry_id)
+    await hass.config_entries.options.async_configure(flow["flow_id"], {"auto_mode": "off"})
+    await hass.async_block_till_done()
+    assert entry.options == {"auto_mode": "off", "pause_players": ["media_player.kodi"], "pause_brightness": 25}
+    mgr.set_pause(players=[])
+    await hass.async_block_till_done()
+    assert not mgr._paused and mgr._pause_unsub is None
+
+
+async def test_non_hue_lights_go_back_to_their_own_state_during_a_pause(hass, integration, services, quick_pause):
+    mgr = await running(hass, options={"pause_players": ["media_player.box"], "pause_mode": "before"})
+    await until(lambda: any(s == "turn_on" and "brightness" in d for s, d in services))
+    services.clear()
+    hass.states.async_set("media_player.box", "paused")
+    await until(lambda: scenes(services))
+    assert mgr.settings["pause"]["before"] and not mgr.settings["pause"]["on"] and mgr.streamer.running
+    services.clear()
+    mgr.streamer.extra_out = [[0.1, 0.9, 0.1]]
+    mgr.activate("movie")
+    mgr.activate("game")
+    await asyncio.sleep(0.5)
+    assert services == []  # left alone, also when the preset changes
+    hass.states.async_set("media_player.box", "playing")
+    await until(lambda: any(s == "turn_on" and "brightness" in d for s, d in services))
+    assert [s for s, d in services if "scene" in str(d)] == ["create"]  # their state then is what they get back on stop
+    # Another choice in the panel counts at once.
+    hass.states.async_set("media_player.box", "paused")
+    await until(lambda: not mgr._extra_task)
+    mgr.set_pause(mode="dim")
+    await until(lambda: mgr._snapshot and mgr.settings["pause"]["on"])
+    services.clear()
+    await mgr.async_stop()
+    await until(lambda: scenes(services))
+
+
+async def test_a_white_or_a_color_during_a_pause(hass, integration, services, quick_pause):
+    mgr = await running(hass, {**LIGHT, "smoothing": "fast"}, options={"pause_players": ["media_player.box"], "pause_mode": "white", "pause_brightness": 50})
+    hass.states.async_set("light.bulb", "on", {"supported_color_modes": ["color_temp"], "min_color_temp_kelvin": 2200, "max_color_temp_kelvin": 6000})
+    assert mgr.settings["pause"]["fixed"] is None
+    hass.states.async_set("media_player.box", "paused")
+    await until(lambda: mgr.settings["pause"]["fixed"])
+    warm = mgr.settings["pause"]["fixed"]
+    assert not mgr.settings["pause"]["on"] and mgr._extra_task  # the other lights are still driven
+    assert max(warm["hue"]) == pytest.approx(0.5) and max(warm["extra"]) == pytest.approx(0.5)
+    assert all(c[0] > c[1] > c[2] for c in warm.values())
+    mgr.set_pause(kelvin=6500)
+    await hass.async_block_till_done()
+    cool = mgr.settings["pause"]["fixed"]
+    assert all(c[2] > 0.85 * max(c) for c in cool.values())
+    # A tunable white light gets exactly this white, as far as it can.
+    mgr.save_preset("game", {**mgr.presets["game"], "extra_lights": [{"entity_id": "light.bulb", "update_hz": 10}]})
+    mgr.streamer.extra_out = [cool["extra"]]
+    await until(lambda: any(d.get("color_temp_kelvin") == 6000 for _, d in services))
+    mgr.set_pause(mode="color", color="#800040", brightness=100)
+    await hass.async_block_till_done()
+    assert mgr.settings["pause"]["fixed"]["hue"] == pytest.approx([1, 0, 0.5])
+    mgr.set_pause(color="#000000")
+    await hass.async_block_till_done()
+    assert mgr.settings["pause"]["fixed"]["hue"] == [0, 0, 0]
+    hass.states.async_set("media_player.box", "playing")
+    await hass.async_block_till_done()
+    assert mgr.settings["pause"]["fixed"] is None
+
+
+@pytest.mark.parametrize(
+    ("change", "valid"),
+    [({"color": "#12aBcd"}, True), ({"color": "red"}, False), ({"kelvin": 2700}, True), ({"kelvin": 900}, False), ({"mode": "white"}, True), ({"mode": "x"}, False)],
+)
+def test_the_panel_can_only_set_what_makes_sense(change, valid):
+    schema, message = websocket.ws_set_pause._ws_schema, {"id": 1, "type": "ambilight_hue_stream/set_pause", **change}
+    if valid:
+        assert schema(message)
+    else:
+        with pytest.raises(vol.Invalid):
+            schema(message)
+
+
+async def test_no_pause_after_the_entry_was_unloaded(hass, integration, quick_pause):
+    mgr = await with_players(hass)
+    hass.states.async_set("media_player.box", "paused")
+    await hass.async_block_till_done()
+    await hass.config_entries.async_unload(mgr.entry.entry_id)
+    assert mgr._pause_timer is None and mgr._pause_unsub is None

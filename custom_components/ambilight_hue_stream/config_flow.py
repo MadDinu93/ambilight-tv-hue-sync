@@ -46,6 +46,7 @@ from .const import (
     CONF_TV_USER,
     DOMAIN,
     OPT_AUTO,
+    OPT_PAUSE,
     OPT_PRESET_PREFIX,
     SOURCE_KEYS,
 )
@@ -616,7 +617,8 @@ class AmbiHueOptionsFlow(OptionsFlow):
     async def async_step_init(self, user_input=None) -> ConfigFlowResult:
         entry = self.config_entry
         if user_input is not None:
-            return self.async_create_entry(data={k: v for k, v in user_input.items() if v != NO_PRESET})
+            kept = {k: v for k, v in entry.options.items() if k in OPT_PAUSE}  # these are only in the panel
+            return self.async_create_entry(data={**kept, **{k: v for k, v in user_input.items() if v != NO_PRESET}})
         mgr = getattr(entry, "runtime_data", None)
         has_adb = bool(mgr.adb) if mgr else bool(entry.data.get(CONF_ADB, True))
         modes = [AUTO_OFF, AUTO_TV_ON] + ([AUTO_HDMI] if has_adb else [])

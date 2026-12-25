@@ -25,6 +25,8 @@ with its own place around the screen. They change less often than the Hue lights
 - **TV Ambilight Style** preset: follows the style selected on the TV (Standard, Cinema, Sports, Game), its Ambilight brightness and saturation, with an optional delay.
 - Optional **non-Hue lights** per preset (any `light.*` entity), driven with a rate-limited `light.turn_on` and restored to their previous state when the stream stops. Lights that cannot show colour are supported too: white-temperature lights follow the warmth of the scene, brightness-only lights its brightness, and plain on/off lights switch on bright scenes (at most once every 3 seconds).
 - **Optional automatic start and stop** (off by default): start when the TV turns on, or only while it shows an HDMI input, and stop on standby. You can also choose a **preset for each TV input** (HDMI 1 to 4, apps, other). Both are in the panel under *Automatic start*, and in *Configure* on the integration (the input is read over ADB).
+- **Pause reaction** (off by default): dimmed lights, a white, a color, or the colors from before the sync while a film is paused, for the media players you choose.
+- **Finds the TV again** when its IP address changes, and recognizes it by its pairing.
 - **Presets can be shared**: export one preset or all of them as a JSON file in the panel, and import a file from someone else (imports never overwrite, and lights that do not exist in your Home Assistant are left out).
 - Entities: a `switch` to start/stop the stream, a `select` for the active preset, a `number` for the maximum brightness, sensors for the average screen colour and the active TV input, a button to refresh the light positions, and diagnostic entities (sync status, TV read latency and rate, TV reachable).
 - Survives trouble: if the Hue bridge ends the entertainment session or restarts, the stream reconnects by itself for up to two minutes. If the TV or the bridge stops accepting the integration (pairing revoked, key deleted), Home Assistant shows a **repair** that re-pairs without removing the integration, and *Reconfigure* changes the TV or bridge IP address, the entertainment area or the use of the ADB sensor, without losing your presets.
@@ -210,6 +212,30 @@ data:
 With more than one TV, choose which one the panel controls at the top of the page. The actions are for all TVs unless you fill in the *TV* field (`config_entry_id`).
 
 Changing presets (and importing them) needs an administrator; starting, stopping and switching presets does not.
+
+### Pause reaction
+
+Open **Pause reaction** in the panel and choose the media players that you watch on this TV, such as an Apple TV, Kodi or Plex. While one of them
+is paused, the lights do what you choose there, and they go back when it plays again:
+
+- **Colors of the screen:** they keep following the picture, with the *Max brightness* and *Saturation* set there.
+- **White light:** from warm (2000 K) to cool (6500 K), with its own brightness. Each light shows the closest white it can.
+- **A color of your choice:** picked from a palette, with its own brightness.
+- **Colors from before the sync:** they look as they did when the sync started; lights that were off go off. The sync itself keeps running. Hue colors
+  can differ a little from the exact ones, and a gradient light shows a single color. Non-Hue lights go back to their exact earlier state.
+
+Good to know:
+
+- The TV does not know that a box on HDMI is paused, so this only works for players that Home Assistant can see and that report `paused`.
+  The panel lists those that may and that can be reached now. To try one, pause it: the panel should say *paused now*.
+- When one chosen player is paused and another one plays, the lights stay as usual.
+- With the TV source sensor (ADB), a player that stays paused while you go to another input no longer counts, until it plays again.
+
+### When the TV gets another IP address
+
+After half a minute without an answer, the integration looks for the TV on the network (mDNS) and again every minute until it answers. It takes over
+the new address only from a TV that accepts the pairing made at setup. TVs without a PIN and TVs in another network than Home Assistant are
+not found this way; change their address with *Reconfigure*. A fixed address in your router avoids all this.
 
 ### Live colors for custom cards
 

@@ -447,3 +447,90 @@ def test_new_colors_are_sent_at_once_without_more_frames(monkeypatch, every_ms):
     assert max(delays) <= 0.0101 and sum(delays) / len(delays) < 0.004
     gaps = [b - a for a, b in zip(sent, sent[1:])]
     assert min(gaps) >= 0.0099 and max(gaps) <= (0.0361 if every_ms < 35 else 0.0301)
+
+
+def test_a_paused_film_dims_the_lights_gradually_and_back(make, monkeypatch):
+    monkeypatch.setattr(streamer, "PAUSE_FADE_S", 0.3)
+    monkeypatch.setattr(streamer, "FADE_IN_S", 0.01)
+    s = make(Bridge(), tv=lambda *a, **k: answer(data={"layer1": ring((200, 60, 60))}))
+    s.settings.update(source="video", brightness=100, min_brightness=0, gain=4.0, curve=1.0)
+    pause = {"brightness": 20, "saturation": 0}
+    s.settings["pause"] = {**pause, "on": False}
+    s.start()
+    level = lambda: max((max(rgb) for rgb in s.hue_out.values()), default=0)  # noqa: E731
+    wait_for(lambda: level() > 0.5)
+    time.sleep(0.6)  # smoothed
+    bright = level()
+    s.settings["pause"] = {**pause, "on": True}
+    wait_for(lambda: 0.3 * bright < level() < 0.8 * bright)  # on its way, not a jump
+    wait_for(lambda: level() <= 0.2 * bright + 0.01)
+    wait_for(lambda: all(max(rgb) - min(rgb) < 0.02 for rgb in s.hue_out.values()))  # no color
+    s.settings["pause"] = {**pause, "on": False}
+    wait_for(lambda: level() > 0.95 * bright)
+
+
+def test_a_paused_film_brings_back_the_colors_from_before(make, monkeypatch):
+    monkeypatch.setattr(streamer, "PAUSE_FADE_S", 0.3)
+    monkeypatch.setattr(streamer, "FADE_IN_S", 0.01)
+    client = Mock()
+    s = make(Bridge(), Mock(return_value=client), tv=lambda *a, **k: answer(data={"layer1": ring((200, 60, 60))}))
+    own = [0.1, 0.2, 0.6]
+    monkeypatch.setattr(s, "_snapshot_lights", lambda: s._orig.update({c["key"]: own for c in s._parse_channels(AREA)}) or {})
+    pause = {"on": False, "brightness": 20, "saturation": 50}
+    s.settings["pause"] = {**pause, "before": False}
+    s.start()
+    shown = lambda: next(iter(s.hue_out.values()), [0, 0, 1])  # noqa: E731
+    wait_for(lambda: shown()[0] > 2 * shown()[2])  # red like the picture
+    s.settings["pause"] = {**pause, "before": True}
+    wait_for(lambda: shown() == pytest.approx(own))
+    sent = client.send.call_count
+    wait_for(lambda: client.send.call_count > sent + 5)  # the session stays open
+    s.settings["pause"] = {**pause, "before": False}
+    wait_for(lambda: shown()[0] > 2 * shown()[2])
+
+
+def test_the_colors_from_before_are_read_from_the_bridge(make):
+    ent = [m["service"]["rid"] for c in AREA["channels"] for m in c["members"]]
+    light = {"id": "l1", "owner": {"rid": "d1"}, "on": {"on": True}, "dimming": {"brightness": 40}}
+
+    class Lamps(Bridge):
+        def get(self, url, **_):
+            if "entertainment_configuration" in url:
+                return answer(data={"data": [{**AREA, "light_services": [{"rid": "l1"}]}]})
+            if url.endswith("/light"):
+                return answer(data={"data": [light]})
+            return answer(data={"data": [{"id": rid, "owner": {"rid": "d1"}} for rid in ent]})
+
+    s = make(Lamps())
+    keys = [c["key"] for c in s._parse_channels(AREA)]
+    s._snapshot_lights()
+    assert s._orig == {k: [0.4] * 3 for k in keys}  # a white light
+    light["color"] = {"xy": {"x": 0.675, "y": 0.322}}
+    s._snapshot_lights()
+    assert all(rgb[0] == pytest.approx(0.4) and rgb[2] < 0.1 for rgb in s._orig.values())
+    light["on"]["on"] = False
+    s._snapshot_lights()
+    assert s._orig == {k: [0.0] * 3 for k in keys}
+
+
+def test_a_paused_film_can_show_one_color(make, monkeypatch):
+    monkeypatch.setattr(streamer, "PAUSE_FADE_S", 0.3)
+    monkeypatch.setattr(streamer, "FADE_IN_S", 0.01)
+    s = make(Bridge(), tv=lambda *a, **k: answer(data={"layer1": ring((200, 60, 60))}))
+    s.extra_positions = [(1.0, 0.0)]
+    pause = {"on": False, "before": False, "brightness": 20, "saturation": 50}
+    s.settings["pause"] = {**pause, "fixed": None}
+    s.start()
+    shown = lambda: next(iter(s.hue_out.values()), [0, 0, 1])  # noqa: E731
+    wait_for(lambda: shown()[0] > 2 * shown()[2])
+    s.settings["pause"] = {**pause, "fixed": {"hue": [0.1, 0.2, 0.6], "extra": [0.1, 0.3, 0.5]}}
+    wait_for(lambda: 0.15 < shown()[2] < 0.55)  # on its way
+    wait_for(lambda: shown() == pytest.approx([0.1, 0.2, 0.6]) and s.extra_out[0] == pytest.approx([0.1, 0.3, 0.5]))
+    s.settings["pause"] = {**pause, "fixed": None}
+    wait_for(lambda: shown()[0] > 2 * shown()[2] and s.extra_out[0][0] > 2 * s.extra_out[0][2])
+
+
+@pytest.mark.parametrize(("kelvin", "xy"), [(2000, (0.527, 0.413)), (2700, (0.460, 0.411)), (4000, (0.380, 0.377)), (6500, (0.314, 0.324))])
+def test_whites_are_on_the_line_of_whites(kelvin, xy, monkeypatch):
+    monkeypatch.setattr(streamer, "_xy_to_rgb", lambda x, y, bri: (x, y))
+    assert streamer.white(kelvin, 1) == pytest.approx(xy, abs=0.003)

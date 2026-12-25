@@ -369,3 +369,41 @@ test("a light added to another preset keeps its settings", () => {
   assert.deepEqual(p._lightSettings("light.a"), { update_hz: 8, transition: 0.2, smoothing: "auto", max_saturation: null, separate: "on", fine_steps: "auto" });
   assert.equal(p._lightSettings("light.other").update_hz, 5);
 });
+
+test("players for the pause reaction are chosen from a list and shown in the field", async () => {
+  const pause = { players: ["media_player.a"], mode: "dim", brightness: 40, saturation: 80, kelvin: 2700, color: "#ff9650", paused: false, choices: [{ entity_id: "media_player.a", name: "A <b>", source: "Kodi" }, { entity_id: "media_player.b", name: "B", source: "Apple TV" }] };
+  const p = open({ set_pause: (x) => state(undefined, { pause: { ...pause, ...x } }) });
+  const els = Object.fromEntries(["pause-now", "pause-levels", "pause-chosen", "pause-list"].map((id) => [id, { querySelectorAll: () => [] }]));
+  p.shadowRoot.getElementById = (id) => els[id] ?? null;
+  p._hass = { states: { "media_player.b": { state: "paused" } } };
+  p._state = { ...p._state, pause };
+  p._renderPause();
+  const field = () => els["pause-chosen"].innerHTML;
+  assert.match(field(), /A &lt;b&gt; <span class="muted">· Kodi/);
+  assert.doesNotMatch(field(), /Apple TV|<b>/); // only the chosen ones are in the field
+  assert.match(els["pause-list"].innerHTML, /media_player\.a" aria-pressed="true".*media_player\.b" aria-pressed="false".*Apple TV.*paused now/s);
+  await p._togglePlayer("media_player.b");
+  assert.deepEqual(p.sent.at(-1), ["set_pause", { players: ["media_player.a", "media_player.b"] }]);
+  assert.match(field(), /Kodi.*Apple TV.*paused now/s);
+  assert.equal(els["pause-now"].textContent, "· On");
+  await p._togglePlayer("media_player.a");
+  assert.deepEqual(p.sent.at(-1), ["set_pause", { players: ["media_player.b"] }]);
+  assert.match(els["pause-levels"].innerHTML, /data-pause="brightness"/);
+  const controls = () => [...els["pause-levels"].innerHTML.matchAll(/data-pause="(\w+)"/g)].map((m) => m[1]);
+  assert.deepEqual(controls(), ["brightness", "saturation"]);
+  await p._setPause({ mode: "white" });
+  assert.deepEqual(controls(), ["kelvin", "brightness"]);
+  await p._setPause({ mode: "color" });
+  assert.deepEqual(controls(), ["color", "brightness"]);
+  assert.match(els["pause-levels"].innerHTML, /type="color"[^>]* value="#ff9650"/);
+  await p._setPause({ mode: "before" });
+  assert.match(els["pause-levels"].innerHTML, /value="before" selected/);
+  assert.doesNotMatch(els["pause-levels"].innerHTML, /data-pause/); // nothing to set for this choice
+  p._state.pause.players = [];
+  p._renderPause();
+  assert.match(field(), /Choose players/);
+  p._msg = async () => { throw new Error("no"); };
+  await p._togglePlayer("media_player.a");
+  assert.deepEqual(p._state.pause.players, []); // refused
+  assert.match(field(), /Choose players/);
+});

@@ -72,6 +72,12 @@ const placeName = (x, z) => {
   const step = (v) => (v < -1.05 ? 0 : v < -0.33 ? 1 : v <= 0.33 ? 2 : v <= 1.05 ? 3 : 4);
   return `${tr(PLACES_Z[step(z)])}, ${tr(PLACES_X[step(x)])}`;
 };
+const PAUSE_MODES = [
+  { value: "dim", label: "Colors of the screen", hint: "The lights keep following the picture, with the brightness and saturation below." },
+  { value: "white", label: "White light" },
+  { value: "color", label: "A color of your choice" },
+  { value: "before", label: "Colors from before the sync", hint: "The lights look as they did when the sync started, so lights that were off go off." },
+];
 const AUTO_MODES = [
   { value: "off", label: "Off (start and stop yourself)", short: "Off" },
   { value: "tv_on", label: "When the TV turns on", short: "With the TV", hint: "Starts with any input or app, and stops when the TV goes to standby. If you stop it yourself, it stays stopped until the TV has been off." },
@@ -154,6 +160,7 @@ class AmbilightHuePanel extends HTMLElement {
     else if (this._lang !== undefined && hass.language !== this._lang) this._setLanguage();
     const mb = this.shadowRoot.querySelector("ha-menu-button");
     if (mb) mb.hass = hass;
+    if (!first && this._built) this._renderPausePlayers(); // shows whether they play or are paused now
   }
   set narrow(v) { this._narrow = v; const mb = this.shadowRoot?.querySelector("ha-menu-button"); if (mb) mb.narrow = v; }
 
@@ -294,6 +301,7 @@ class AmbilightHuePanel extends HTMLElement {
     this._renderStatus();
     this._renderNotes();
     this._renderAuto();
+    this._renderPause();
     this._renderPresets();
     this._renderEditorHead();
     if (changed.some((k) => k !== "extra_lights" && k !== "name")) this._renderEditor();
@@ -477,6 +485,12 @@ class AmbilightHuePanel extends HTMLElement {
           <div class="card"><div class="h">${tr("Presets")}</div><div class="chips" id="presets"></div></div>
           <details class="card fold" id="pairs-fold" hidden><summary><span>${tr("TV and Hue area")} <span class="muted" id="pairs-now"></span></span></summary><div id="pairs"></div></details>
           <details class="card fold" id="auto-fold"><summary><span>${tr("Automatic start")} <span class="muted" id="auto-now"></span></span></summary><div id="auto"></div></details>
+          <details class="card fold" id="pause-fold"><summary><span>${tr("Pause reaction")} <span class="muted" id="pause-now"></span></span></summary><div id="pause">
+            <div class="muted">${tr("The lights change while a player chosen here is paused, and go back when it plays again. Choose only players that you watch on this TV.")}</div>
+            <div class="field"><label id="pause-label">${tr("Players to follow")}</label>
+              <details class="picker" id="pause-picker"><summary aria-labelledby="pause-label"><span id="pause-chosen"></span></summary><div id="pause-list"></div></details>
+              <small>${tr("Only players that can be reached now and can tell that they are paused are in the list. To try one, pause it and look here for “paused now”. A box that is not in Home Assistant cannot be followed.")}</small></div>
+            <div id="pause-levels"></div></div></details>
           <div class="card" id="editor"></div>
           <details class="card fold" id="lights-fold"><summary>${tr("Light positions and non-Hue lights")}</summary><div id="lights"></div></details>
           <details class="card fold" id="manage"><summary>${tr("Manage presets")}</summary><div id="manage-body"></div></details>
@@ -492,6 +506,7 @@ class AmbilightHuePanel extends HTMLElement {
     this._renderStatus();
     this._renderNotes();
     this._renderAuto();
+    this._renderPause();
     this._renderNetTest();
     this._renderReport();
     this._renderPresets();
@@ -501,6 +516,12 @@ class AmbilightHuePanel extends HTMLElement {
     const lf = this.shadowRoot.getElementById("lights-fold");
     lf.open = this._lightsOpen;
     lf.ontoggle = () => { this._lightsOpen = lf.open; if (lf.open) this._renderDiagram(); };
+    const pf = this.shadowRoot.getElementById("pause-fold");
+    pf.ontoggle = () => { if (pf.open) this._loadPause(); };
+    const picker = this.shadowRoot.getElementById("pause-picker");
+    picker.ontoggle = () => { if (picker.open) this._loadPause(); };
+    picker.onkeydown = (e) => { if (e.key === "Escape") picker.open = false; };
+    this.shadowRoot.onclick = (e) => { if (picker.open && !e.composedPath().includes(picker)) picker.open = false; };
   }
 
   // Which TV this page is about; only shown when more than one is set up.
@@ -601,6 +622,80 @@ class AmbilightHuePanel extends HTMLElement {
       alert(tr("Could not save: {error}", { error: tr(String(e.message || e)) }));
     }
     this._renderAuto();
+  }
+
+  // What the lights do while a film is paused; every choice is saved right away.
+  _renderPause() {
+    const el = this.shadowRoot.getElementById("pause-levels");
+    const p = this._state.pause;
+    if (!el || !p) return;
+    this.shadowRoot.getElementById("pause-now").textContent = `· ${p.paused ? tr("paused now") : p.players.length ? tr("On") : tr("Off")}`;
+    this._renderPausePlayers();
+    const slider = (key, label, hint, min, max, step = 5, unit = "%") => `<div class="slider"><div class="top"><span>${label}</span><output>${p[key]} ${unit}</output></div>
+      <input type="range" class="${key}" data-pause="${key}" data-unit="${unit}" min="${min}" max="${max}" step="${step}" value="${p[key]}" aria-label="${label}">${hint ? `<small>${hint}</small>` : ""}</div>`;
+    const mode = PAUSE_MODES.find((m) => m.value === p.mode) || PAUSE_MODES[0];
+    const brightness = slider("brightness", tr("Brightness while paused"), "", 5, 100);
+    const controls = {
+      dim: () => slider("brightness", tr("Max brightness while paused"), tr("Used instead of the max brightness of the preset. Dark pictures stay darker than this."), 5, 100)
+        + slider("saturation", tr("Saturation while paused"), tr("100 % is the saturation of the preset, 0 % is white light."), 0, 150),
+      white: () => slider("kelvin", tr("Warm or cool white"), tr("Left is warm like candlelight, right is cool like daylight."), 2000, 6500, 100, "K") + brightness,
+      color: () => `<div class="field"><label for="pausecolor">${tr("Color")}</label><input type="color" id="pausecolor" data-pause="color" value="${esc(p.color)}"><small>${tr("Tap to choose from the palette. How bright it is, is set below.")}</small></div>` + brightness,
+      before: () => "",
+    };
+    this._setHtml(el, this._selectHtml("pausemode", "While paused", PAUSE_MODES, mode.value, mode.hint) + controls[mode.value]());
+    el.querySelectorAll("select").forEach((s) => { s.onchange = () => this._setPause({ mode: s.value }); });
+    el.querySelectorAll("input").forEach((i) => {
+      const range = i.type === "range";
+      if (range) i.oninput = () => { i.closest(".slider").querySelector("output").textContent = `${i.value} ${i.dataset.unit}`; };
+      i.onchange = () => this._setPause({ [i.dataset.pause]: range ? Number(i.value) : i.value });
+    });
+  }
+
+  // The chosen players in the field, and the list that opens below it.
+  _renderPausePlayers() {
+    const chosen = this.shadowRoot.getElementById("pause-chosen"), list = this.shadowRoot.getElementById("pause-list");
+    const p = this._state?.pause;
+    if (!chosen || !list || !p) return;
+    const name = (c) => `${esc(c.name)}${c.source ? ` <span class="muted">· ${esc(c.source)}</span>` : ""}`;
+    const now = (id) => {
+      const state = this._hass?.states?.[id]?.state;
+      return state === "paused" ? `<span class="tag on">${tr("paused now")}</span>` : state === "playing" ? `<span class="tag">${tr("playing")}</span>` : "";
+    };
+    const picked = p.choices.filter((c) => p.players.includes(c.entity_id));
+    this._setHtml(chosen, picked.map((c) => `<span class="pick"><span>${name(c)}</span>${now(c.entity_id)}<button type="button" data-id="${esc(c.entity_id)}" aria-label="${tr("Remove")}: ${esc(c.name)}" title="${tr("Remove")}">✕</button></span>`).join("")
+      || `<span class="muted">${tr("Choose players…")}</span>`);
+    this._setHtml(list, p.choices.map((c) => {
+      const on = p.players.includes(c.entity_id);
+      return `<button type="button" class="${on ? "on" : ""}" data-id="${esc(c.entity_id)}" aria-pressed="${on}"><span class="check">${on ? "✓" : ""}</span><span class="who">${name(c)}<small>${esc(c.entity_id)}</small></span>${now(c.entity_id)}</button>`;
+    }).join("") || `<div class="muted">${tr("No player found that tells Home Assistant when it is paused.")}</div>`);
+    for (const b of [...chosen.querySelectorAll("button"), ...list.querySelectorAll("button")]) {
+      b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); this._togglePlayer(b.dataset.id); }; // and leave the list as it is
+    }
+  }
+
+  _togglePlayer(id) {
+    const now = this._state.pause.players;
+    return this._setPause({ players: now.includes(id) ? now.filter((x) => x !== id) : [...now, id] });
+  }
+
+  // The players to choose from change without a message from the server, so they are read when the section is opened.
+  async _loadPause() {
+    try { this._state = { ...this._state, pause: (await this._getState()).pause }; } catch { return; } // what is shown stays
+    this._renderPause();
+  }
+
+  async _setPause(change) {
+    const old = this._state.pause;
+    this._state = { ...this._state, pause: { ...old, ...change } }; // shown at once
+    this._renderPause();
+    try {
+      this._state = { ...this._state, pause: (await this._msg("set_pause", change)).pause };
+    } catch (e) {
+      this._state = { ...this._state, pause: old };
+      this.shadowRoot.getElementById("pause-levels")._html = null; // put the old choice back
+      alert(tr("Could not save: {error}", { error: tr(String(e.message || e)) }));
+    }
+    this._renderPause();
   }
 
   // Replace the content of `el`, but only when it differs: a click is lost if its button is replaced halfway.
@@ -1081,6 +1176,26 @@ const CSS = `
   .slider input[type=range] { width:100%; height:34px; margin:0; accent-color: var(--primary-color); touch-action: pan-y; }
   .slider small, .field small { display:block; font-size:12px; color: var(--secondary-text-color); margin-top:2px; }
   .field { margin:12px 0; }
+  #pausecolor { padding:4px; cursor:pointer; }
+  .slider input.kelvin { appearance:none; -webkit-appearance:none; height:14px; margin:10px 0; border-radius:99px; background:linear-gradient(to right,#ff8a12,#ffb46b,#ffd9b0,#fff1e4,#fff9fd,#dfe8ff); }
+  .slider input.kelvin::-webkit-slider-thumb { -webkit-appearance:none; width:24px; height:24px; border-radius:50%; background:#fff; border:3px solid var(--primary-color); }
+  .slider input.kelvin::-moz-range-thumb { width:18px; height:18px; border-radius:50%; background:#fff; border:3px solid var(--primary-color); }
+  .picker { position:relative; }
+  .picker > summary { min-height:44px; box-sizing:border-box; padding:6px 10px; border:1px solid var(--divider-color); border-radius:8px; font-weight:400; }
+  .picker > summary::before { content:none; }
+  .picker > summary::after { content:"▾"; margin-left:auto; padding-left:8px; color: var(--secondary-text-color); }
+  .picker[open] > summary { border-color: var(--primary-color); }
+  #pause-chosen { display:flex; flex-wrap:wrap; gap:6px; min-width:0; }
+  .pick { display:inline-flex; align-items:center; gap:6px; max-width:100%; padding-left:12px; border-radius:99px; background: var(--secondary-background-color); overflow-wrap:anywhere; }
+  .pick .tag, #pause-list .tag { white-space:nowrap; flex:none; }
+  .pick button { background:none; color: var(--secondary-text-color); min-height:32px; padding:0 12px 0 6px; flex:none; }
+  #pause-list { position:absolute; z-index:5; left:0; right:0; top:calc(100% + 4px); max-height:300px; overflow-y:auto; padding:4px; border:1px solid var(--divider-color); border-radius:8px; background: var(--card-background-color); box-shadow:0 4px 16px rgba(0,0,0,.35); }
+  #pause-list > .muted { padding:10px; }
+  #pause-list button { display:flex; align-items:center; gap:10px; width:100%; min-height:48px; padding:6px 10px; text-align:left; background:none; color: var(--primary-text-color); border-radius:6px; }
+  #pause-list button:hover { background: var(--secondary-background-color); }
+  .check { width:18px; flex:none; color: var(--primary-color); font-weight:700; }
+  .who { flex:1; min-width:0; overflow-wrap:anywhere; }
+  .who small { margin:0; }
   .field label { display:block; margin-bottom:6px; }
   select, input:not([type=range]):not([type=file]) { width:100%; min-height:44px; font:inherit; font-size:16px; padding:0 10px; border:1px solid var(--divider-color); border-radius:8px; background: var(--card-background-color); color: var(--primary-text-color); }
 

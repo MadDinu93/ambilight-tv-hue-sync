@@ -2,6 +2,15 @@
 
 ## Next version (not released yet)
 
+### New: the TV is found again when its IP address changes
+
+- When the TV has not answered for half a minute, the integration looks for it on the network, and again every minute until it answers. It saves the new address and connects again by itself. A TV is only accepted when it knows the pairing made at setup, so another Philips TV is never used by mistake. A sync that was started by hand has to be started again.
+- This needs a TV that was paired with a PIN and that can be found by mDNS (the same network as Home Assistant). In other cases, use *Reconfigure* as before.
+
+### New: the lights can react to a pause
+
+- *Pause reaction* in the panel: choose which media players of Home Assistant to follow, and what the lights do while one of them is paused: keep following the screen (with a max brightness and saturation of your choice), show a warm or cool white or a color you pick, or go back to the colors from before the sync. Off until you choose a player. The panel lists the players that can tell that they are paused; a box that is not in Home Assistant cannot be followed.
+
 ### Improved: Ambilight on dark content
 
 - With *Low*, *Medium* or *High*, no light is dimmed below what it can show, so that it does not go out on dark scenes. The lowest level of each Hue light is read from the bridge; other lights stay just above the level at which they are switched off. This matters most with a low *Max brightness*. *Off* still turns the lights off.

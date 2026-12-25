@@ -70,6 +70,7 @@ def integration(hass):
         patch("homeassistant.components.frontend.async_remove_panel"),
         patch(f"{PKG}.manager.Manager.start_color_poll"),
         patch(f"{PKG}.manager.Manager.async_refresh_channels", AsyncMock()),
+        patch(f"{PKG}.manager.Manager._look_for_tv", AsyncMock()),  # no search on the real network
         patch(f"{PKG}.manager.Streamer.start", _start),
         patch(f"{PKG}.manager.Streamer.stop", _stop),
     ):

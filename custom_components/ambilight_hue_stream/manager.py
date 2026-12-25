@@ -14,8 +14,10 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.dispatcher import async_dispatcher_send
+from homeassistant.helpers.event import async_track_state_change_event
 from homeassistant.helpers.storage import Store
-from homeassistant.loader import async_get_integration
+from homeassistant.loader import IntegrationNotLoaded, async_get_integration, async_get_loaded_integration
+from homeassistant.util.color import color_temperature_to_rgb
 
 from .const import (
     AUTO_HDMI,
@@ -23,6 +25,7 @@ from .const import (
     AUTO_RETRY_S,
     BLACK_OFF_S,
     CHANNEL_REFRESH_S,
+    CONF_TV_HOST,
     CONF_TV_NAME,
     DARK_CONTENT_LEVELS,
     DEFAULT_ACTIVE,
@@ -41,12 +44,25 @@ from .const import (
     INPUT_SETTLE_S,
     MESH_MAX_HZ,
     MESH_PLATFORMS,
+    NO_PAUSE_PLATFORMS,
     ONOFF_MIN_S,
     ONOFF_OFF,
     ONOFF_ON,
     ZIGBEE_PLATFORMS,
     OPT_AUTO,
+    OPT_PAUSE_BRIGHTNESS,
+    OPT_PAUSE_COLOR,
+    OPT_PAUSE_KELVIN,
+    OPT_PAUSE_MODE,
+    OPT_PAUSE_PLAYERS,
+    OPT_PAUSE_SATURATION,
     OPT_PRESET_PREFIX,
+    PAUSE_BEFORE,
+    PAUSE_COLOR,
+    PAUSE_DEFAULTS,
+    PAUSE_DELAY_S,
+    PAUSE_DIM,
+    PAUSE_WHITE,
     POWER_CHECK_S,
     POWER_MISSING_S,
     SMOOTHING_MODES,
@@ -63,6 +79,9 @@ from .const import (
     SMOOTH_EFFECT,
     TV_BACKOFF_MAX_S,
     TV_COLOR_SENSOR_S,
+    TV_GONE_S,
+    TV_OTHER_S,
+    TV_SEARCH_S,
     TV_STYLE_POLL_S,
     TV_VIDEO_STYLES,
     TV_WAKE_S,
@@ -73,7 +92,7 @@ from .const import (
 _ADDED_IN = {"tv_style": 2, "native": 3}
 from . import discovery, hue_http, nettest, ratetest, report
 from .hue_http import HueAuthError
-from .streamer import RESTORE_FADE_S, TV_SILENT, Streamer
+from .streamer import RESTORE_FADE_S, TV_SILENT, Streamer, white
 from .tv import TvAuthError
 from .zones import SIDES
 
@@ -115,13 +134,14 @@ def light_caps(state, white_only: bool = False) -> dict:
 
 
 def extra_command(
-    caps: dict, rgb: list[float], effect: bool = False, was_on: bool = False, fine: bool = False
+    caps: dict, rgb: list[float], effect: bool = False, was_on: bool = False, fine: bool = False, kelvin: int | None = None
 ) -> tuple[tuple, str, dict]:
     """(change key, light service, service data) that shows `rgb` (0..1, brightness applied) on such a light.
 
     The key only changes when the eye would notice, so that the lights are not sent a command for every frame.
     `was_on`: whether a plain on/off light is on now (it switches off at a lower level than it switches on).
     `fine`: small changes count too.
+    `kelvin`: the color is a white of this temperature, which a tunable white light can show exactly.
     """
     level = max(rgb)
     bri = round(level * 255)
@@ -137,7 +157,9 @@ def extra_command(
     elif kind == "color_temp":
         # Cooler (bluer) colors map to a higher temperature, warmer (redder) ones to a lower temperature.
         cool = 0.5 + 0.5 * (rgb[2] - rgb[0]) / max(rgb[2] + rgb[0], 1e-3) if level > 1e-3 else 0.4
-        kelvin = round((caps["min_k"] + cool * (caps["max_k"] - caps["min_k"])) / 50) * 50
+        if kelvin is None:
+            kelvin = round((caps["min_k"] + cool * (caps["max_k"] - caps["min_k"])) / 50) * 50
+        kelvin = min(caps["max_k"], max(caps["min_k"], kelvin))
         key = (bri // 10, kelvin // 200)  # coarse: these lights (often Zigbee) stutter on many small steps
         data = {"color_temp_kelvin": kelvin, "brightness": max(1, bri)}
     else:
@@ -356,6 +378,11 @@ class Manager:
         self._auto_prev: bool | None = None  # what the auto start / stop saw last, to act only on changes
         self._auto_retry: asyncio.TimerHandle | None = None
         self._auto_failures = 0
+        self._paused = False  # a chosen player is paused (and the lights show it)
+        self._pause_stale: set[str] = set()  # players that were paused when the TV changed to another input
+        self._pause_timer: asyncio.TimerHandle | None = None
+        self._pause_unsub = None
+        self._other_tvs: dict[str, float] = {}  # address -> when a TV there did not know our pairing
         self._auto_mode = entry.options.get(OPT_AUTO, AUTO_OFF)
         self._closing = False
         self._auth_reported = False
@@ -384,6 +411,7 @@ class Manager:
                 self.active = candidate
                 break
         self._apply_active()
+        self._follow_players()
 
     def _save(self) -> None:
         self._unsaved = True
@@ -451,6 +479,7 @@ class Manager:
             "presets": self.presets,
             "hue_channels": self.hue_channels,
             "auto": self.auto_status(),
+            "pause": self.pause_status(),
             "experimental": s.tv.experimental,
             "no_colors": s.tv.no_colors,
         }
@@ -619,6 +648,10 @@ class Manager:
     def _settle_input(self, key: str) -> None:
         """Pick the preset of the input the TV is on now, and start or stop if so configured."""
         self._input_timer = None
+        if self._input is not None and key != self._input:
+            # Another device is watched now: one that stays paused on the old input must not keep the lights dimmed.
+            self._pause_stale |= {p for p in self._pause_players() if self._player_state(p) == "paused"}
+            self._evaluate_pause()
         self._input = key
         pid = self.entry.options.get(OPT_PRESET_PREFIX + key)
         if pid in self.presets and pid != self.active:
@@ -649,6 +682,7 @@ class Manager:
             self._cancel_auto_retry()
             self._auto_prev = None
             self._evaluate_auto()
+        self._follow_players()
         self.notify()
 
     def auto_status(self) -> dict:
@@ -731,6 +765,165 @@ class Manager:
         if self._auto_prev and not self._closing and not self.streamer.running:
             self.hass.async_create_task(self._start_stream())
 
+    # ---- a paused film ----------------------------------------------------
+    def _pause_players(self) -> list[str]:
+        return self.entry.options.get(OPT_PAUSE_PLAYERS, [])
+
+    def _player_state(self, entity_id: str) -> str | None:
+        state = self.hass.states.get(entity_id)
+        return state.state if state else None
+
+    def _pause_option(self, option: str) -> int | str:
+        return self.entry.options.get(option, PAUSE_DEFAULTS[option])
+
+    @callback
+    def _follow_players(self) -> None:
+        """Listen to the players that are chosen now."""
+        self._unfollow_players()
+        if players := self._pause_players():
+            self._pause_unsub = async_track_state_change_event(self.hass, players, self._player_changed)
+        self._apply_pause()
+        self._evaluate_pause()
+
+    @callback
+    def _unfollow_players(self) -> None:
+        self._cancel_pause_timer()
+        if self._pause_unsub:
+            self._pause_unsub()
+            self._pause_unsub = None
+
+    @callback
+    def _cancel_pause_timer(self) -> None:
+        if self._pause_timer:
+            self._pause_timer.cancel()
+            self._pause_timer = None
+
+    @callback
+    def _player_changed(self, event) -> None:
+        new = event.data["new_state"]
+        if new is None or new.state != "paused":  # from the event: by now it may be paused again
+            self._pause_stale.discard(event.data["entity_id"])
+        self._evaluate_pause()
+
+    @callback
+    def _evaluate_pause(self) -> None:
+        states = {p: self._player_state(p) for p in self._pause_players()}
+        paused = {p for p, state in states.items() if state == "paused"}
+        self._pause_stale &= paused  # one that plays again counts again
+        if not paused - self._pause_stale or "playing" in states.values():
+            self._cancel_pause_timer()
+            self._set_paused(False)
+        elif not self._paused and not self._pause_timer:
+            self._pause_timer = self.hass.loop.call_later(PAUSE_DELAY_S, self._pause_lasts)
+
+    @callback
+    def _pause_lasts(self) -> None:
+        self._pause_timer = None
+        self._set_paused(True)
+
+    @callback
+    def _set_paused(self, paused: bool) -> None:
+        if paused != self._paused:
+            self._paused = paused
+            self._apply_pause()
+            self.notify()
+
+    def _shows_before(self) -> bool:
+        """The film is paused, and the lights show what they did before the sync."""
+        return self._paused and self._pause_option(OPT_PAUSE_MODE) == PAUSE_BEFORE
+
+    def _pause_kelvin(self) -> int | None:
+        """The white the lights show now, if the film is paused and a white was chosen."""
+        return self._pause_option(OPT_PAUSE_KELVIN) if self._paused and self._pause_option(OPT_PAUSE_MODE) == PAUSE_WHITE else None
+
+    def _pause_color(self) -> dict[str, list[float]] | None:
+        """The one color (0..1, brightness applied) all lights show now, for the Hue lights and the others."""
+        level = self._pause_option(OPT_PAUSE_BRIGHTNESS) / 100
+        if kelvin := self._pause_kelvin():
+            # Home Assistant takes RGB as a screen shows it, the bridge does not: the same white has other numbers there.
+            rgb = color_temperature_to_rgb(kelvin)
+            return {"hue": white(kelvin, level), "extra": [v / max(rgb) * level for v in rgb]}
+        if self._paused and self._pause_option(OPT_PAUSE_MODE) == PAUSE_COLOR:
+            rgb = bytes.fromhex(self._pause_option(OPT_PAUSE_COLOR)[1:])
+            color = [v / max(1, *rgb) * level for v in rgb]
+            return {"hue": color, "extra": color}
+        return None
+
+    def _apply_pause(self) -> None:
+        before = self._shows_before()
+        changed = before != (self.settings.get("pause") or {}).get("before", False)
+        self.settings["pause"] = {  # a new dict: the streamer reads it from its own threads
+            "on": self._paused and self._pause_option(OPT_PAUSE_MODE) == PAUSE_DIM,
+            "before": before,
+            "fixed": self._pause_color(),
+            "brightness": self._pause_option(OPT_PAUSE_BRIGHTNESS),
+            "saturation": self._pause_option(OPT_PAUSE_SATURATION),
+        }
+        if changed and self.streamer.running:
+            self._redrive_extra()  # the Hue lights are up to the streamer
+
+    def pause_status(self) -> dict:
+        """The options as the panel shows them, and the players to choose from."""
+        return {
+            "players": self._pause_players(),
+            "mode": self._pause_option(OPT_PAUSE_MODE),
+            "brightness": self._pause_option(OPT_PAUSE_BRIGHTNESS),
+            "saturation": self._pause_option(OPT_PAUSE_SATURATION),
+            "kelvin": self._pause_option(OPT_PAUSE_KELVIN),
+            "color": self._pause_option(OPT_PAUSE_COLOR),
+            "paused": self._paused,
+            "choices": self._players_that_pause(),
+        }
+
+    def _players_that_pause(self) -> list[dict]:
+        """The media players that can be reached and can tell that they are paused, and the chosen ones in any case."""
+        found = {p: {"entity_id": p, "name": p, "source": ""} for p in self._pause_players()}
+        registry = er.async_get(self.hass)
+        for state in self.hass.states.async_all("media_player"):
+            entry = registry.async_get(state.entity_id)
+            pauses = state.state == "paused" or int(state.attributes.get("supported_features") or 0) & 1  # MediaPlayerEntityFeature.PAUSE
+            usable = pauses and state.state != "unavailable" and not (entry and entry.platform in NO_PAUSE_PLATFORMS)
+            if state.entity_id in found or usable:
+                found[state.entity_id] = {
+                    "entity_id": state.entity_id,
+                    "name": str(state.attributes.get("friendly_name") or state.entity_id),
+                    "source": self._integration_name(entry.platform) if entry else "",
+                }
+        return sorted(found.values(), key=lambda x: (x["name"].lower(), x["entity_id"]))
+
+    def _integration_name(self, domain: str) -> str:
+        """Several players often have the name of the TV or the room; this tells them apart."""
+        try:
+            return async_get_loaded_integration(self.hass, domain).name
+        except IntegrationNotLoaded:
+            return domain
+
+    @callback
+    def set_pause(self, **changes) -> None:
+        """Change some of the options: players, mode, brightness, saturation, kelvin, color (see OPT_PAUSE)."""
+        options = {**self.entry.options, **{f"pause_{k}": v for k, v in changes.items()}}
+        self.hass.config_entries.async_update_entry(self.entry, options=options)
+
+    # ---- a TV that got another IP address ----------------------------------
+    async def _look_for_tv(self) -> None:
+        """Find the TV by its pairing, save its new address and start again with that."""
+        tv, now = self.streamer.tv, time.monotonic()
+        self._other_tvs = {ip: t for ip, t in self._other_tvs.items() if now - t < TV_OTHER_S}
+        try:
+            from homeassistant.components import zeroconf
+
+            azc = await zeroconf.async_get_async_instance(self.hass)
+            host, others = await discovery.async_find_tv(self.hass, azc, tv, set(self._other_tvs))
+        except Exception as exc:  # noqa: BLE001 - only a convenience: the address can be changed with Reconfigure
+            _LOGGER.debug("could not look for the TV: %r", exc)
+            return
+        self._other_tvs |= dict.fromkeys(others, now)
+        if not host or self._closing or self.tv_online or self.entry.data[CONF_TV_HOST] != tv.host:
+            return
+        _LOGGER.warning("The TV has moved from %s to %s, using the new address", tv.host, host)
+        self.hass.config_entries.async_update_entry(self.entry, data={**self.entry.data, CONF_TV_HOST: host})
+        self.hass.config_entries.async_schedule_reload(self.entry.entry_id)
+
     # ---- run -----------------------------------------------------------
     async def async_start(self) -> None:
         self._cancel_auto_retry()
@@ -810,6 +1003,7 @@ class Manager:
         """Home Assistant stops, or the entry is unloaded: stop for good and put all lights back."""
         self._closing = True
         self._cancel_input_timer()
+        self._unfollow_players()
         await self.async_stop()
         await self._stop_extra()
         if self._unsaved:  # not left to the timer: a reload reads the file now, and a removal deletes it
@@ -927,6 +1121,7 @@ class Manager:
         tv = self.streamer.tv
         session = tv.session()
         power_missing, power_known = -1e9, True
+        silent = False  # the TV gave no answer at all, not even that it is in standby
 
         def in_standby() -> bool:
             """A TV without this endpoint (or that does not answer it) is judged by the Ambilight read alone."""
@@ -946,6 +1141,8 @@ class Manager:
 
         def fetch() -> tuple[int, int, int] | None:
             """The average Ambilight color, or None when the TV is off, in standby or does not answer."""
+            nonlocal silent
+            silent = False
             try:
                 if in_standby():
                     return None
@@ -957,6 +1154,7 @@ class Manager:
                 self.hass.loop.call_soon_threadsafe(self.auth_failed, "tv")
                 return None
             except requests.RequestException:
+                silent = True
                 return None
             except Exception as exc:  # noqa: BLE001 - an odd answer from the TV must not end this loop
                 _LOGGER.debug("could not read the average Ambilight color: %r", exc)
@@ -970,6 +1168,8 @@ class Manager:
 
         wait = 1.0
         standby, power_due = False, 0.0
+        silent_since: float | None = None
+        search_due, search = -1e9, None
         no_colors = tv.no_colors
         lit_at = -1e9  # when the last color was seen
         shown_at = -1e9  # when the sensor was updated last
@@ -987,6 +1187,13 @@ class Manager:
                 standby, power_due = False, 0.0
                 color = await self.hass.async_add_executor_job(fetch)
             now = time.monotonic()
+            if layer or not silent:
+                silent_since = None
+            elif silent_since is None:
+                silent_since = now
+            elif tv.user and now - silent_since >= TV_GONE_S and now >= search_due and (search is None or search.done()):
+                search_due = now + TV_SEARCH_S  # without a pairing there is nothing to recognize the TV by
+                search = self.entry.async_create_background_task(self.hass, self._look_for_tv(), f"{DOMAIN}_look_for_tv")
             if color and not power_known:
                 if any(color):
                     lit_at = now
@@ -1014,7 +1221,7 @@ class Manager:
     @callback
     def _start_extra(self) -> None:
         lights = self._extra_lights()
-        if not lights or self._extra_task or self._closing:
+        if not lights or self._extra_task or self._closing or self._shows_before():
             return
         self._extra_driven = lights
         self._extra_task = self.hass.async_create_background_task(self._drive_extra(lights), f"{DOMAIN}_extra_lights")
@@ -1029,6 +1236,11 @@ class Manager:
     def _restart_extra(self) -> None:
         if self._extra_task and not self._extra_task.done() and self._extra_driven == self._extra_lights():
             return  # same lights, same settings: restarting would flash them back to their own state for nothing
+        self._redrive_extra()
+
+    @callback
+    def _redrive_extra(self) -> None:
+        """Put the non-Hue lights back, and drive the ones of the active preset if they are to follow the TV now."""
 
         # Restore the old lights first, otherwise the next snapshot would capture streamed colors.
         async def _restart() -> None:
@@ -1082,6 +1294,7 @@ class Manager:
             now = time.monotonic()
             dt, last = now - last, now
             out = self.streamer.extra_out
+            kelvin = self._pause_kelvin()
             for j, light in enumerate(lights):
                 if j >= len(out):
                     continue
@@ -1102,7 +1315,7 @@ class Manager:
                 if kind == "color":
                     rgb = limit_saturation(rgb, light.get("max_saturation") or caps[j]["gamut_sat"])
                 was_on = kind == "onoff" and sent[j] == (True,)
-                key, service, fields = extra_command(caps[j], rgb, bool(effect), was_on, fine[j])
+                key, service, fields = extra_command(caps[j], rgb, bool(effect), was_on, fine[j], kelvin)
                 if kind == "onoff" and key != sent[j]:
                     if now - switched[j] < ONOFF_MIN_S:
                         continue
@@ -1121,7 +1334,7 @@ class Manager:
                 if split[j] and service == "turn_on" and not effect:
                     fade = 0.8 if first[j] else min(max(light["transition"], 1 / light["update_hz"]), 2 / light["update_hz"])
                     target = limit_saturation(out[j], light.get("max_saturation") or caps[j]["gamut_sat"]) if kind == "color" else out[j]
-                    goal = extra_command(caps[j], target)[2]
+                    goal = extra_command(caps[j], target, kelvin=kelvin)[2]
                     if split_last[j] and goal.get("brightness", 0) >= 10 and _color_change(split_last[j], goal)[1]:
                         # Scene cut: go to the new color in one go, not in several big steps along the low-pass.
                         fields = {**goal, "brightness": fields["brightness"]}

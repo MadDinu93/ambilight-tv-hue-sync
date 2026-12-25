@@ -15,7 +15,7 @@ from homeassistant.helpers.event import async_track_time_interval
 
 from .api import ApiError
 from .areas import async_pairs, async_set_area
-from .const import AUTO_HDMI, AUTO_OFF, AUTO_TV_ON, DOMAIN, SOURCE_KEYS
+from .const import AUTO_HDMI, AUTO_OFF, AUTO_TV_ON, DOMAIN, OPT_PAUSE, OPT_PAUSE_BRIGHTNESS, OPT_PAUSE_KELVIN, OPT_PAUSE_SATURATION, PAUSE_LIMITS, PAUSE_MODES, SOURCE_KEYS
 from .manager import MAX_IMPORT
 
 COLORS_INTERVAL = timedelta(milliseconds=200)
@@ -45,7 +45,7 @@ def _lights(hass: HomeAssistant) -> list[dict]:
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_colors, ws_connection_test, ws_report, ws_import, ws_detect_rate, ws_set_auto, ws_ask_adb, ws_pairs, ws_set_area):
+    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_colors, ws_connection_test, ws_report, ws_import, ws_detect_rate, ws_set_auto, ws_set_pause, ws_ask_adb, ws_pairs, ws_set_area):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -226,6 +226,33 @@ def ws_set_auto(hass, connection, msg):
         mgr.set_auto(msg.get("mode"), msg.get("presets"))
     except ValueError as exc:
         return connection.send_error(msg["id"], "invalid", str(exc))
+    _reply(hass, connection, msg, mgr)
+
+
+def _within(option: str) -> vol.All:
+    low, high = PAUSE_LIMITS[option]
+    return vol.All(vol.Coerce(int), vol.Range(min=low, max=high))
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {
+        vol.Required("type"): f"{DOMAIN}/set_pause",
+        vol.Optional("entry_id"): str,
+        vol.Optional("players"): [vol.All(str, vol.Match(r"^media_player\.\w+$"))],
+        vol.Optional("mode"): vol.In(PAUSE_MODES),
+        vol.Optional("brightness"): _within(OPT_PAUSE_BRIGHTNESS),
+        vol.Optional("saturation"): _within(OPT_PAUSE_SATURATION),
+        vol.Optional("kelvin"): _within(OPT_PAUSE_KELVIN),
+        vol.Optional("color"): vol.All(str, vol.Match(r"^#[0-9a-fA-F]{6}$")),
+    }
+)
+@callback
+def ws_set_pause(hass, connection, msg):
+    """What the lights do while a film is paused."""
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
+    mgr.set_pause(**{k: msg[k] for o in OPT_PAUSE if (k := o.removeprefix("pause_")) in msg})
     _reply(hass, connection, msg, mgr)
 
 

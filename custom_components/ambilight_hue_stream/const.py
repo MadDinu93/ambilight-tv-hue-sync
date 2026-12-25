@@ -21,6 +21,18 @@ AUTO_OFF, AUTO_TV_ON, AUTO_HDMI = "off", "tv_on", "hdmi"
 # TV inputs that can pick a preset by themselves; options are stored as "preset_<key>".
 SOURCE_KEYS = ("hdmi1", "hdmi2", "hdmi3", "hdmi4", "app", "other")
 OPT_PRESET_PREFIX = "preset_"
+# What the lights do while a film is paused: the media players to follow (none = off), and what the lights show then:
+# the screen (dimmed), a white, a color, or what they did before the sync. Brightness in %, saturation as a share of the
+# preset's (%, only for the screen).
+OPT_PAUSE = ("pause_players", "pause_mode", "pause_brightness", "pause_saturation", "pause_kelvin", "pause_color")
+OPT_PAUSE_PLAYERS, OPT_PAUSE_MODE, OPT_PAUSE_BRIGHTNESS, OPT_PAUSE_SATURATION, OPT_PAUSE_KELVIN, OPT_PAUSE_COLOR = OPT_PAUSE
+PAUSE_MODES = PAUSE_DIM, PAUSE_WHITE, PAUSE_COLOR, PAUSE_BEFORE = ("dim", "white", "color", "before")
+PAUSE_DEFAULTS = {OPT_PAUSE_MODE: PAUSE_DIM, OPT_PAUSE_BRIGHTNESS: 40, OPT_PAUSE_SATURATION: 80, OPT_PAUSE_KELVIN: 2700, OPT_PAUSE_COLOR: "#ff9650"}
+PAUSE_LIMITS = {OPT_PAUSE_BRIGHTNESS: (5, 100), OPT_PAUSE_SATURATION: (0, 150), OPT_PAUSE_KELVIN: (2000, 6500)}
+# They have a pause button, but only tell whether the TV is on.
+NO_PAUSE_PLATFORMS = ("androidtv_remote", "braviatv", "philips_js", "samsungtv")
+PAUSE_DELAY_S = 1.0  # players may report a short pause while they skip or load
+PAUSE_FADE_S = 1.0
 
 # Preset tunables: key -> (min, max, step)
 TUNABLES = {
@@ -98,6 +110,9 @@ CHANNEL_REFRESH_S = 30  # how often the light positions are re-read from the bri
 POWER_MISSING_S = 60  # a TV that does not tell its power state is not asked for it again for this long
 BLACK_OFF_S = 180  # such a TV may keep answering in standby, with only black: after this long it counts as off
 POWER_CHECK_S = 5  # while streaming: how often the TV is asked whether it went to standby
+TV_GONE_S = 30  # no answer at all from the TV for this long: it is off, or it has got another IP address
+TV_SEARCH_S = 60  # how often it is looked for then
+TV_OTHER_S = 3600  # another TV that did not know our pairing is not asked again for this long
 AUTO_RETRY_S = (15, 30, 60, 120, 300)  # pauses between attempts when an automatic start did not get through
 # Emulation of the TV's Follow video styles.
 TV_VIDEO_STYLES = {

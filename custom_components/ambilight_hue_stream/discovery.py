@@ -232,6 +232,52 @@ async def _run(hass: Any, fn, *args):
     return await asyncio.get_running_loop().run_in_executor(None, fn, *args)
 
 
+def _tv_hosts(services: list[dict]) -> dict[str, dict]:
+    """Address -> service of everything that may be a Philips TV."""
+    hosts: dict[str, dict] = {}
+    for s in services:
+        if s["type"] not in TV_SERVICES:
+            continue
+        if s["type"] == "_googlecast._tcp.local." and "philips" not in str(s["props"].get("md", "")).lower():
+            continue  # other Cast devices are not TVs of ours
+        for ip in s["addresses"]:
+            hosts.setdefault(ip, s)
+    return hosts
+
+
+# ------------------------------------------------------------------------- a TV with a new IP address
+def knows_pairing(tv: Tv, host: str) -> bool | None:
+    """Whether the TV at `host` is this one: only the TV we were paired with accepts our user and password.
+
+    The password itself is not sent (digest). A device that lets anybody in proves nothing, so it has to refuse the
+    request without the password first. None: nothing useful answers there.
+    """
+    moved = Tv(host, tv.user, tv.password, scheme=tv.scheme, port=tv.port, version=tv.version)
+    try:
+        with moved.session() as http, warnings.catch_warnings():
+            warnings.simplefilter("ignore", InsecureRequestWarning)
+            response = http.get(moved.url("ambilight/measured"), timeout=PROBE_TIMEOUT)
+    except requests.RequestException:
+        return None
+    if response.status_code == 401:
+        return False
+    return True if response.status_code == 200 and any(r.status_code == 401 for r in response.history) else None
+
+
+async def async_find_tv(hass: Any, azc: Any, tv: Tv, skip: set[str]) -> tuple[str | None, set[str]]:
+    """Look for a TV that is no longer at its address: (its new address or None, addresses of other TVs)."""
+    others: set[str] = set()
+    for ip in _tv_hosts(await browse(azc, TV_SERVICES)):
+        if ip == tv.host or ip in skip:
+            continue
+        known = await _run(hass, knows_pairing, tv, ip)
+        if known:
+            return ip, others
+        if known is False:
+            others.add(ip)
+    return None, others
+
+
 async def async_discover(hass: Any, azc: Any, wait: float = 3.0) -> dict[str, list[dict]]:
     """Return {"tvs": [...], "bridges": [...]}, each sorted compatible first. Never raises."""
     try:
@@ -239,17 +285,12 @@ async def async_discover(hass: Any, azc: Any, wait: float = 3.0) -> dict[str, li
     except Exception as exc:  # noqa: BLE001 - discovery is a convenience, manual entry must always work
         _LOGGER.debug("mDNS browse failed: %s", exc)
         services = []
-    tv_hosts: dict[str, dict] = {}
+    tv_hosts = _tv_hosts(services)
     bridge_hosts: dict[str, dict] = {}
     for s in services:
-        for ip in s["addresses"]:
-            if s["type"] == HUE_SERVICE:
+        if s["type"] == HUE_SERVICE:
+            for ip in s["addresses"]:
                 bridge_hosts.setdefault(ip, s)
-            elif s["type"] == "_googlecast._tcp.local.":
-                if "philips" in str(s["props"].get("md", "")).lower():  # other Cast devices are not TVs of ours
-                    tv_hosts.setdefault(ip, s)
-            else:
-                tv_hosts.setdefault(ip, s)
 
     tv_results = await asyncio.gather(*[_run(hass, probe_tv, ip) for ip in tv_hosts], return_exceptions=True)
     br_results = await asyncio.gather(*[_run(hass, probe_bridge, ip) for ip in bridge_hosts], return_exceptions=True)

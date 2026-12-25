@@ -11,7 +11,7 @@ from collections.abc import Callable
 
 import requests
 
-from .const import CHROMA_FULL_LEVEL, DARK_CONTENT_LEVELS, DARK_LEVEL, SEND_HZ, TV_GIVEUP_S
+from .const import CHROMA_FULL_LEVEL, DARK_CONTENT_LEVELS, DARK_LEVEL, PAUSE_FADE_S, SEND_HZ, TV_GIVEUP_S
 from . import hue_http
 from .dtls import DTLSClient, DTLSError
 from .hue_http import HueAuthError
@@ -167,6 +167,44 @@ class _Switch:
 def active_params(s: dict) -> dict:
     """Shaping parameters: from the preset, or emulated from the TV's selected Ambilight style."""
     return s["tv"] if s["source"] == "tv_style" else s
+
+
+def is_paused(s: dict) -> bool:
+    """Paused, and the lights are dimmed."""
+    return bool((s.get("pause") or {}).get("on"))
+
+
+def shows_before(s: dict) -> bool:
+    """Paused, and the lights show what they did before the sync."""
+    return bool((s.get("pause") or {}).get("before"))
+
+
+def white(kelvin: float, bri: float) -> list[float]:
+    """A white of this color temperature as the Hue lights get it (Planckian locus, approximation of Kim et al.)."""
+    t = 1000 / kelvin
+    if kelvin <= 4000:
+        x = -0.2661239 * t**3 - 0.2343589 * t**2 + 0.8776956 * t + 0.179910
+    else:
+        x = -3.0258469 * t**3 + 2.1070379 * t**2 + 0.2226347 * t + 0.240390
+    if kelvin <= 2222:
+        y = -1.1063814 * x**3 - 1.34811020 * x**2 + 2.18555832 * x - 0.20219683
+    elif kelvin <= 4000:
+        y = -0.9549476 * x**3 - 1.37418593 * x**2 + 2.09137015 * x - 0.16748867
+    else:
+        y = 3.0817580 * x**3 - 5.87338670 * x**2 + 3.75112997 * x - 0.37001483
+    return _xy_to_rgb(x, y, bri)
+
+
+def blend(colors: list[list[float]], target: list[float], share: float) -> list[list[float]]:
+    """Every color moved toward the same target (`share` 0..1)."""
+    return [[v + share * (t - v) for v, t in zip(rgb, target)] for rgb in colors] if share > 0 else colors
+
+
+def dim_for_pause(s: dict, share: float) -> dict:
+    """The settings with the max brightness on its way (`share` 0..1) to the one chosen for a paused film."""
+    if share <= 0 or not s.get("pause"):
+        return s
+    return {**s, "brightness": s["brightness"] + share * (s["pause"]["brightness"] - s["brightness"])}
 
 
 def _xy_to_rgb(x: float, y: float, bri: float) -> list[float]:
@@ -358,7 +396,7 @@ class Streamer:
         self.extra_out: list[list[float]] = []  # smoothed RGB (0..1, brightness applied) for those lights
         self.on_channels: Callable[[list[dict]], None] | None = None  # called (from a thread) when the area was changed
         self.hue_out: dict[int, list[float]] = {}  # channel id -> RGB (0..1, brightness applied) the Hue lights show now
-        self._orig: dict[int, list[float]] = {}  # channel id -> RGB the light had before streaming
+        self._orig: dict[str, list[float]] = {}  # channel key (see _parse_channels) -> RGB the light had before streaming
         self._chans: list[dict] = []  # the area's channels as last read from the bridge; replaced, never changed in place
         self._floors: dict[str, float] = {}  # entertainment service id -> the lowest level (0..1) the light can show
         self._light_names: dict[str, str] = {}  # entertainment service id -> name
@@ -473,15 +511,19 @@ class Streamer:
             lowest = {d["owner"]["rid"]: (d.get("dimming") or {}).get("min_dim_level") or 0 for d in lights}
             self._floors = {ent: lowest.get(owner, 0) / 100 for ent, owner in ent_owner.items()}
             self._orig = {}
-            for ch in area.get("channels", []):
-                data = light_by_owner.get(ent_owner.get(ch["members"][0]["service"]["rid"]))
+            for ch in self._parse_channels(area):
+                if "key" not in ch:
+                    continue
+                data = light_by_owner.get(ent_owner.get(ch["key"].split(":")[0]))
                 if not data:
                     continue
                 if not data["on"]["on"]:
-                    self._orig[ch["channel_id"]] = [0.0, 0.0, 0.0]
+                    self._orig[ch["key"]] = [0.0, 0.0, 0.0]
                 elif "color" in data and "dimming" in data:
                     xy = data["color"]["xy"]
-                    self._orig[ch["channel_id"]] = _xy_to_rgb(xy["x"], xy["y"], data["dimming"]["brightness"] / 100)
+                    self._orig[ch["key"]] = _xy_to_rgb(xy["x"], xy["y"], data["dimming"]["brightness"] / 100)
+                elif "dimming" in data:  # a white light only shows the brightness
+                    self._orig[ch["key"]] = [data["dimming"]["brightness"] / 100] * 3
             for data in lights:
                 if data["id"] not in wanted:
                     continue
@@ -606,6 +648,8 @@ class Streamer:
         def sample(layer: dict) -> None:
             s_ = self.settings
             sat = active_params(s_)["saturation"]
+            if is_paused(s_):
+                sat *= s_["pause"]["saturation"] / 100
             mode, spread, count = s_.get("zone_mode", "smooth"), s_["spread"], int(s_.get("zone_count", 3))
             nz = s_.get("native_zones") or {}
             now_chans = self._chans  # lights may be added to or removed from the area while it streams
@@ -711,6 +755,9 @@ class Streamer:
         t_start = last
         clock = _Clock(last)
         last_reconnect = -1e9
+        paused, before = float(is_paused(self.settings)), float(shows_before(self.settings))  # 0..1, they fade
+        chosen = (self.settings.get("pause") or {}).get("fixed")  # the white or color for a paused film, the last one while it fades
+        fixed = float(bool(chosen))
         try:
             while not stop.is_set():
                 now = time.monotonic()
@@ -722,18 +769,25 @@ class Streamer:
                 new = fresh.is_set()
                 fresh.clear()  # before `latest` is read, so that nothing newer is missed
                 clock.sent(now, new)
-                s = self.settings
+                step = dt / PAUSE_FADE_S
+                paused = min(1.0, paused + step) if is_paused(self.settings) else max(0.0, paused - step)
+                before = min(1.0, before + step) if shows_before(self.settings) else max(0.0, before - step)
+                if wanted := (self.settings.get("pause") or {}).get("fixed"):
+                    chosen = wanted
+                fixed = min(1.0, fixed + step) if wanted else max(0.0, fixed - step)
+                s = dim_for_pause(self.settings, paused)
                 frame_chans, colors = latest["hue"]
                 if colors:
                     cur = [
                         switch.step(c["id"], rgb, max(HUE_FLOOR, self._floors.get(c.get("key", "").split(":")[0], 0)), s)
                         for rgb, c in zip(hue_lane.step(colors, now, dt, s), frame_chans)
                     ]
-                    k = min(1.0, (now - t_start) / FADE_IN_S)
+                    if chosen:
+                        cur = blend(cur, chosen["hue"], _smoothstep(fixed))
+                    k = _smoothstep((now - t_start) / FADE_IN_S) * (1 - _smoothstep(before))
                     if k < 1.0:
-                        k = k * k * (3 - 2 * k)
                         cur = [
-                            [o + k * (v - o) for o, v in zip(self._orig[c["id"]], cur[j])] if c["id"] in self._orig else cur[j]
+                            [o + k * (v - o) for o, v in zip(self._orig[c["key"]], cur[j])] if c.get("key") in self._orig else cur[j]
                             for j, c in enumerate(frame_chans)
                         ]
                     self.hue_out = {c["id"]: cur[j] for j, c in enumerate(frame_chans)}
@@ -762,7 +816,8 @@ class Streamer:
                         last = last_reconnect = time.monotonic()
                     seq += 1
                 if latest["extra"]:
-                    self.extra_out = [keep_lit(rgb, EXTRA_FLOOR, s) for rgb in extra_lane.step(latest["extra"], now, dt, s)]
+                    extra = [keep_lit(rgb, EXTRA_FLOOR, s) for rgb in extra_lane.step(latest["extra"], now, dt, s)]
+                    self.extra_out = blend(extra, chosen["extra"], _smoothstep(fixed)) if chosen else extra
                 if now - last_stats > 10 and reads:
                     v = sorted(reads)
                     self.stats = {"tv_reads_per_s": round(len(v) / (now - last_stats), 1), "tv_read_median_ms": round(v[len(v) // 2])}
