@@ -16,9 +16,9 @@
 - With *Low*, *Medium* or *High*, no light is dimmed below what it can show, so that it does not go out on dark scenes. The lowest level of each Hue light is read from the bridge; other lights stay just above the level at which they are switched off. This matters most with a low *Max brightness*. *Off* still turns the lights off.
 - With *Off*, a Hue light now gets either black or a level it can show, nothing in between, and does not blink around that level. Colors too dark for a lamp could make it go out and flash blue or green when it came back.
 
-### Fixed: dimmed lights that tremble in a still picture
+### Fixed: dimmed lights that flicker slightly in a still picture
 
-- The TV's colors go up and down by the smallest step even when the picture does not move. These changes are now ignored, because some Hue lights tremble with every change when they are dimmed.
+- The TV's colors go up and down by the smallest step even when the picture does not move. These changes are now ignored, because some Hue lights flicker slightly with every change when they are dimmed.
 
 ### Improved: quicker lights
 

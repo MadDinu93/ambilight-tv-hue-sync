@@ -360,7 +360,7 @@ def lane_settings(**more):
 
 @pytest.mark.parametrize("more", [{}, {"smoothing_mode": "native"}, {"saturation": 1.3}])
 def test_a_still_picture_gives_still_lights(more):
-    """The TV's colors go up and down by one of 255, which makes a dimmed lamp tremble."""
+    """The TV's colors go up and down by one of 255, which makes a dimmed lamp flicker slightly."""
     lane, s, sent = streamer._Lane(), lane_settings(**more), set()
     for i in range(600):
         noise = (i // 2 % 3 % 2) * s["saturation"] / 255

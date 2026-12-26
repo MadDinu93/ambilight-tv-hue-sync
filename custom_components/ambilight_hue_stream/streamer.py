@@ -351,7 +351,7 @@ class _Ramp:
         return self.out
 
 
-# The TV's colors go up and down by one of 255 even in a still picture. A dimmed Hue light trembles with every change.
+# The TV's colors go up and down by one of 255 even in a still picture. A dimmed Hue light flickers slightly with every change.
 NOISE = 1.001 / 255
 
 
