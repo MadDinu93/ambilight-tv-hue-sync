@@ -218,7 +218,8 @@ Changing presets (and importing them) needs an administrator; starting, stopping
 Open **Pause reaction** in the panel and choose the media players that you watch on this TV, such as an Apple TV, Kodi or Plex. While one of them
 is paused, the lights do what you choose there, and they go back when it plays again:
 
-- **Colors of the screen:** they keep following the picture, with the *Max brightness* and *Saturation* set there.
+- **Colors of the screen:** they keep the colors of the picture, but all get the *Brightness* set there, so a dark scene gets
+  brighter. Where the picture is black, the light is a warm white. *Saturation* sets how strong the colors are.
 - **White light:** from warm (2000 K) to cool (6500 K), with its own brightness. Each light shows the closest white it can.
 - **A color of your choice:** picked from a palette, with its own brightness.
 - **Colors from before the sync:** they look as they did when the sync started; lights that were off go off. The sync itself keeps running. Hue colors
@@ -228,7 +229,8 @@ Good to know:
 
 - The TV does not know that a box on HDMI is paused, so this only works for players that Home Assistant can see and that report `paused`.
   The panel lists those that may and that can be reached now. To try one, pause it: the panel should say *paused now*.
-- When one chosen player is paused and another one plays, the lights stay as usual.
+- When one chosen player is paused and another one plays, the lights stay as usual. A Philips TV added over ADB (*Android Debug Bridge*)
+  only counts while an app of the TV itself is open: while it shows an HDMI input, it cannot tell whether the film is paused.
 - With the TV source sensor (ADB), a player that stays paused while you go to another input no longer counts, until it plays again.
 
 ### When the TV gets another IP address

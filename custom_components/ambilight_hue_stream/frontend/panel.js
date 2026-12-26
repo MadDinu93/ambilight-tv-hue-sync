@@ -73,7 +73,7 @@ const placeName = (x, z) => {
   return `${tr(PLACES_Z[step(z)])}, ${tr(PLACES_X[step(x)])}`;
 };
 const PAUSE_MODES = [
-  { value: "dim", label: "Colors of the screen", hint: "The lights keep following the picture, with the brightness and saturation below." },
+  { value: "dim", label: "Colors of the screen", hint: "The lights keep the colors of the picture, with the brightness and saturation below." },
   { value: "white", label: "White light" },
   { value: "color", label: "A color of your choice" },
   { value: "before", label: "Colors from before the sync", hint: "The lights look as they did when the sync started, so lights that were off go off." },
@@ -636,7 +636,7 @@ class AmbilightHuePanel extends HTMLElement {
     const mode = PAUSE_MODES.find((m) => m.value === p.mode) || PAUSE_MODES[0];
     const brightness = slider("brightness", tr("Brightness while paused"), "", 5, 100);
     const controls = {
-      dim: () => slider("brightness", tr("Max brightness while paused"), tr("Used instead of the max brightness of the preset. Dark pictures stay darker than this."), 5, 100)
+      dim: () => slider("brightness", tr("Brightness while paused"), tr("All lights get this bright, also when the picture is dark. Their colors come from the screen."), 5, 100)
         + slider("saturation", tr("Saturation while paused"), tr("100 % is the saturation of the preset, 0 % is white light."), 0, 150),
       white: () => slider("kelvin", tr("Warm or cool white"), tr("Left is warm like candlelight, right is cool like daylight."), 2000, 6500, 100, "K") + brightness,
       color: () => `<div class="field"><label for="pausecolor">${tr("Color")}</label><input type="color" id="pausecolor" data-pause="color" value="${esc(p.color)}"><small>${tr("Tap to choose from the palette. How bright it is, is set below.")}</small></div>` + brightness,

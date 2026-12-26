@@ -170,7 +170,7 @@ def active_params(s: dict) -> dict:
 
 
 def is_paused(s: dict) -> bool:
-    """Paused, and the lights are dimmed."""
+    """Paused, and the lights show the colors of the screen at the brightness for a pause."""
     return bool((s.get("pause") or {}).get("on"))
 
 
@@ -200,11 +200,17 @@ def blend(colors: list[list[float]], target: list[float], share: float) -> list[
     return [[v + share * (t - v) for v, t in zip(rgb, target)] for rgb in colors] if share > 0 else colors
 
 
-def dim_for_pause(s: dict, share: float) -> dict:
-    """The settings with the max brightness on its way (`share` 0..1) to the one chosen for a paused film."""
+def lift_for_pause(rgb: list[float], s: dict, share: float) -> list[float]:
+    """A color of the screen on its way (`share` 0..1) to the brightness chosen for a paused film, also in a dark picture.
+
+    Black has no color to show, so it becomes a warm white.
+    """
     if share <= 0 or not s.get("pause"):
-        return s
-    return {**s, "brightness": s["brightness"] + share * (s["pause"]["brightness"] - s["brightness"])}
+        return rgb
+    now, level = max(rgb), s["pause"]["brightness"] / 100
+    k = _smoothstep(now / 0.02)
+    full = [level * (k * v / max(now, 1e-6) + (1 - k) * w) for v, w in zip(rgb, _WARM_WHITE)]
+    return [v + _smoothstep(share) * (t - v) for v, t in zip(rgb, full)]
 
 
 def _xy_to_rgb(x: float, y: float, bri: float) -> list[float]:
@@ -775,13 +781,14 @@ class Streamer:
                 if wanted := (self.settings.get("pause") or {}).get("fixed"):
                     chosen = wanted
                 fixed = min(1.0, fixed + step) if wanted else max(0.0, fixed - step)
-                s = dim_for_pause(self.settings, paused)
+                s = self.settings
                 frame_chans, colors = latest["hue"]
                 if colors:
                     cur = [
                         switch.step(c["id"], rgb, max(HUE_FLOOR, self._floors.get(c.get("key", "").split(":")[0], 0)), s)
                         for rgb, c in zip(hue_lane.step(colors, now, dt, s), frame_chans)
                     ]
+                    cur = [lift_for_pause(rgb, s, paused) for rgb in cur]
                     if chosen:
                         cur = blend(cur, chosen["hue"], _smoothstep(fixed))
                     k = _smoothstep((now - t_start) / FADE_IN_S) * (1 - _smoothstep(before))
@@ -816,7 +823,7 @@ class Streamer:
                         last = last_reconnect = time.monotonic()
                     seq += 1
                 if latest["extra"]:
-                    extra = [keep_lit(rgb, EXTRA_FLOOR, s) for rgb in extra_lane.step(latest["extra"], now, dt, s)]
+                    extra = [lift_for_pause(keep_lit(rgb, EXTRA_FLOOR, s), s, paused) for rgb in extra_lane.step(latest["extra"], now, dt, s)]
                     self.extra_out = blend(extra, chosen["extra"], _smoothstep(fixed)) if chosen else extra
                 if now - last_stats > 10 and reads:
                     v = sorted(reads)

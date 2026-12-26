@@ -9,7 +9,7 @@
 
 ### New: the lights can react to a pause
 
-- *Pause reaction* in the panel: choose which media players of Home Assistant to follow, and what the lights do while one of them is paused: keep following the screen (with a max brightness and saturation of your choice), show a warm or cool white or a color you pick, or go back to the colors from before the sync. Off until you choose a player. The panel lists the players that can tell that they are paused; a box that is not in Home Assistant cannot be followed.
+- *Pause reaction* in the panel: choose which media players of Home Assistant to follow, and what the lights do while one of them is paused: keep the colors of the screen at a brightness and saturation of your choice (dark scenes get brighter), show a warm or cool white or a color you pick, or go back to the colors from before the sync. Off until you choose a player. The panel lists the players that can tell that they are paused; a box that is not in Home Assistant cannot be followed.
 
 ### Improved: Ambilight on dark content
 

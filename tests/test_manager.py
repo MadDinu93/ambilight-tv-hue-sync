@@ -776,6 +776,19 @@ async def test_lights_react_to_a_pause(hass, integration, quick_pause):
     assert not paused()
 
 
+async def test_the_tv_showing_an_input_does_not_undo_a_pause(hass, integration, quick_pause):
+    mgr = await with_players(hass)
+    hass.states.async_set("media_player.box", "paused")
+    await until(lambda: mgr._paused)
+    for state, app in (("playing", "org.droidtv.playtv"), ("off", None), ("playing", "org.droidtv.playtv")):
+        hass.states.async_set("media_player.kodi", state, {"app_id": app})  # as a Philips TV does over ADB
+        await hass.async_block_till_done()
+        assert mgr._paused
+    hass.states.async_set("media_player.kodi", "playing", {"app_id": "com.netflix.ninja"})  # an app on the TV itself
+    await hass.async_block_till_done()
+    assert not mgr._paused
+
+
 async def test_a_box_left_paused_on_another_input_does_not_count(hass, integration, quick_pause, quick_inputs):
     mgr = await with_players(hass)
     mgr.on_tv_source("hdmi1")

@@ -449,7 +449,7 @@ def test_new_colors_are_sent_at_once_without_more_frames(monkeypatch, every_ms):
     assert min(gaps) >= 0.0099 and max(gaps) <= (0.0361 if every_ms < 35 else 0.0301)
 
 
-def test_a_paused_film_dims_the_lights_gradually_and_back(make, monkeypatch):
+def test_a_paused_film_changes_the_brightness_gradually_and_back(make, monkeypatch):
     monkeypatch.setattr(streamer, "PAUSE_FADE_S", 0.3)
     monkeypatch.setattr(streamer, "FADE_IN_S", 0.01)
     s = make(Bridge(), tv=lambda *a, **k: answer(data={"layer1": ring((200, 60, 60))}))
@@ -463,10 +463,34 @@ def test_a_paused_film_dims_the_lights_gradually_and_back(make, monkeypatch):
     bright = level()
     s.settings["pause"] = {**pause, "on": True}
     wait_for(lambda: 0.3 * bright < level() < 0.8 * bright)  # on its way, not a jump
-    wait_for(lambda: level() <= 0.2 * bright + 0.01)
+    wait_for(lambda: all(max(rgb) == pytest.approx(0.2) for rgb in s.hue_out.values()))
     wait_for(lambda: all(max(rgb) - min(rgb) < 0.02 for rgb in s.hue_out.values()))  # no color
     s.settings["pause"] = {**pause, "on": False}
     wait_for(lambda: level() > 0.95 * bright)
+
+
+@pytest.mark.parametrize(("screen", "warm_white"), [((14, 5, 3), False), ((0, 0, 0), True)])
+def test_a_paused_dark_scene_gets_brighter(make, monkeypatch, screen, warm_white):
+    monkeypatch.setattr(streamer, "PAUSE_FADE_S", 0.3)
+    monkeypatch.setattr(streamer, "FADE_IN_S", 0.01)
+    s = make(Bridge(), tv=lambda *a, **k: answer(data={"layer1": ring(screen)}))
+    s.extra_positions = [(1.0, 0.0)]
+    s.settings.update(source="video", brightness=75, min_brightness=0, gain=1.0, curve=1.0, dark_content="off")
+    pause = {"brightness": 40, "saturation": 100}
+    s.settings["pause"] = {**pause, "on": False}
+    s.start()
+    lights = lambda: [*s.hue_out.values(), *s.extra_out]  # noqa: E731
+    wait_for(lambda: len(lights()) > 1)
+    time.sleep(0.5)
+    assert all(max(rgb) < 0.1 for rgb in lights())
+    s.settings["pause"] = {**pause, "on": True}
+    wait_for(lambda: all(max(rgb) == pytest.approx(0.4, abs=0.001) for rgb in lights()))
+    for r, g, b in lights():
+        assert r > g > b
+        if warm_white:
+            assert [r, g, b] == pytest.approx([0.4 * v for v in streamer._WARM_WHITE], abs=0.002)
+    s.settings["pause"] = {**pause, "on": False}
+    wait_for(lambda: all(max(rgb) < 0.1 for rgb in lights()))
 
 
 def test_a_paused_film_brings_back_the_colors_from_before(make, monkeypatch):

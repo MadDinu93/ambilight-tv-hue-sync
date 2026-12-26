@@ -31,8 +31,11 @@ PAUSE_DEFAULTS = {OPT_PAUSE_MODE: PAUSE_DIM, OPT_PAUSE_BRIGHTNESS: 40, OPT_PAUSE
 PAUSE_LIMITS = {OPT_PAUSE_BRIGHTNESS: (5, 100), OPT_PAUSE_SATURATION: (0, 150), OPT_PAUSE_KELVIN: (2000, 6500)}
 # They have a pause button, but only tell whether the TV is on.
 NO_PAUSE_PLATFORMS = ("androidtv_remote", "braviatv", "philips_js", "samsungtv")
-PAUSE_DELAY_S = 1.0  # players may report a short pause while they skip or load
-PAUSE_FADE_S = 1.0
+# The app of a Philips TV that shows an input or a channel. Over ADB the TV then goes between "playing" and "off" all the
+# time, whatever the box on that input does.
+TV_INPUT_APP = "org.droidtv.playtv"
+PAUSE_DELAY_S = 0.1  # skips a pause that a player reports only for a moment; a longer false one is softened by the fade
+PAUSE_FADE_S = 0.5
 
 # Preset tunables: key -> (min, max, step)
 TUNABLES = {

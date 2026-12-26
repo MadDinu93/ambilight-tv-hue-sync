@@ -86,6 +86,7 @@ from .const import (
     TV_VIDEO_STYLES,
     TV_WAKE_S,
     ZONE_MODES,
+    TV_INPUT_APP,
 )
 
 # Default presets introduced after the first release, keyed by the defaults version that added them.
@@ -770,8 +771,9 @@ class Manager:
         return self.entry.options.get(OPT_PAUSE_PLAYERS, [])
 
     def _player_state(self, entity_id: str) -> str | None:
+        """The state of a player, or None when it cannot tell anything about the film."""
         state = self.hass.states.get(entity_id)
-        return state.state if state else None
+        return state.state if state and state.attributes.get("app_id") != TV_INPUT_APP else None
 
     def _pause_option(self, option: str) -> int | str:
         return self.entry.options.get(option, PAUSE_DEFAULTS[option])
