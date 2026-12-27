@@ -10,7 +10,7 @@ That removes the ~1 s lag of REST-based setups, which are limited by the bridge 
 **Other lights can join in next to the Hue lights:** any light in Home Assistant (Zigbee, Matter, Wi-Fi and so on) can follow the TV too,
 with its own place around the screen. They change less often than the Hue lights, and a Hue bridge is still needed.
 
-**Does it work on your TV?** Confirmed so far: OLED909 and OLED806. Please [tell me your model](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/2).
+**Does it work on your TV?** Confirmed so far: OLED950, OLED909 and OLED806. See the [compatibility list](https://github.com/MadDinu93/ambilight-tv-hue-sync/blob/main/docs/COMPATIBILITY.md), or [tell me your model](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/2).
 
 **What's new?** See the [notes of every version](https://github.com/MadDinu93/ambilight-tv-hue-sync/releases).
 
@@ -68,8 +68,8 @@ Automatic start, and a preset per TV input:
 ## Requirements
 
 - A **Philips Ambilight TV running Android / Google TV** that exposes the JointSpace API over HTTPS on port 1926 (`/6/ambilight/measured`).
-  Developed on an OLED909 (2024, Google TV), and [a user reports](https://toengel.net/philipsblog/supportforum/topic/philips-google-tv-ambilighthue-ist-zurueck-tpm231ww-hue-bridge-pro-https-und-vieles-mehr/page/4/#post-221311)
-  that it works very well on an OLED806 (2021, Android TV). Other Android / Google TV models should work too, but have not been confirmed yet.
+  Developed on an OLED909; users confirmed other series, see the [compatibility list](https://github.com/MadDinu93/ambilight-tv-hue-sync/blob/main/docs/COMPATIBILITY.md).
+  Other Android / Google TV models should work too.
 - **Titan OS and older Philips Ambilight TVs: experimental.** I only have a Google TV, so this was written from what owners of these TVs
   report and has not been tried on a real one. The setup finds out by itself how the TV can be asked for its colors (HTTPS on port 1926, or HTTP on
   port 1925 with the older versions of the interface, where most TVs need no PIN), uses the TV's second color list when the usual one stays empty,
