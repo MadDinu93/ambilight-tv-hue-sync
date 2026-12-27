@@ -116,8 +116,6 @@ POWER_CHECK_S = 5  # while streaming: how often the TV is asked whether it went 
 TV_GONE_S = 30  # no answer at all from the TV for this long: it is off, or it has got another IP address
 TV_SEARCH_S = 60  # how often it is looked for then
 TV_OTHER_S = 3600  # another TV that did not know our pairing is not asked again for this long
-FEEDBACK_AFTER_S = 3 * 3600  # synced for so long, the panel asks once whether it works well on this TV
-FEEDBACK_SAVE_S = 600  # how often the time synced until then is written to disk
 AUTO_RETRY_S = (15, 30, 60, 120, 300)  # pauses between attempts when an automatic start did not get through
 # Emulation of the TV's Follow video styles.
 TV_VIDEO_STYLES = {

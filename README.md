@@ -27,7 +27,7 @@ with its own place around the screen. They change less often than the Hue lights
 - **TV Ambilight Style** preset: follows the style selected on the TV (Standard, Cinema, Sports, Game), its Ambilight brightness and saturation, with an optional delay.
 - Optional **non-Hue lights** per preset (any `light.*` entity), driven with a rate-limited `light.turn_on` and restored to their previous state when the stream stops. Lights that cannot show colour are supported too: white-temperature lights follow the warmth of the scene, brightness-only lights its brightness, and plain on/off lights switch on bright scenes (at most once every 3 seconds).
 - **Optional automatic start and stop** (off by default): start when the TV turns on, or only while it shows an HDMI input, and stop on standby. You can also choose a **preset for each TV input** (HDMI 1 to 4, apps, other). Both are in the panel under *Automatic start*, and in *Configure* on the integration (the input is read over ADB).
-- **Pause reaction** (off by default): dimmed lights, a white, a color, or the colors from before the sync while a film is paused, for the media players you choose.
+- **Pause reaction** (off by default): the colors of the screen at a brightness you choose, a white, a color, or the colors from before the sync while a film is paused, for the media players you choose.
 - **Finds the TV again** when its IP address changes, and recognizes it by its pairing.
 - **Presets can be shared**: export one preset or all of them as a JSON file in the panel, and import a file from someone else (imports never overwrite, and lights that do not exist in your Home Assistant are left out).
 - Entities: a `switch` to start/stop the stream, a `select` for the active preset, a `number` for the maximum brightness, sensors for the average screen colour and the active TV input, a button to refresh the light positions, and diagnostic entities (sync status, TV read latency and rate, TV reachable).
@@ -151,7 +151,7 @@ has where the setup stopped, the TV's model and system, and what it answered to 
 
 The report in the panel is most useful with a colorful picture on the TV, and helps most for TVs that are not a Google TV.
 
-After about three hours of sync, the panel also asks administrators once whether it works well on the TV. *Yes* shows the TV's model and system and the version of the
+The panel also asks administrators once whether the sync works well on the TV. *Yes* shows the TV's model and system and the version of the
 integration, which you can send on GitHub; *Not really* opens the report. The question goes away for good once you answer or close it.
 
 ## Presets and settings

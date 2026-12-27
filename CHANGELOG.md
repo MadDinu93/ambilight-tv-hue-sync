@@ -1,6 +1,8 @@
 # Changelog
 
-## Next version (not released yet)
+## 0.13.0
+
+Restart Home Assistant after updating, then reload the browser page.
 
 **Does it work on your TV?** Confirmed so far: 55OLED909 and 65OLED806. Please [tell me your model](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/2).
 
@@ -15,7 +17,7 @@
 
 ### New: the panel asks once whether the sync works on your TV
 
-- After about three hours of sync, the panel asks whether it works well on your TV. *Yes* shows the model, system and version that you can send on GitHub, *Not really* opens the report about your TV. Nothing is sent by itself, and the question goes away for good once you answer or close it.
+- The panel asks whether the sync works well on your TV. *Yes* shows the model, system and version that you can send on GitHub, *Not really* opens the report about your TV. Nothing is sent by itself, and the question goes away for good once you answer or close it.
 
 ### Improved: Ambilight on dark content
 

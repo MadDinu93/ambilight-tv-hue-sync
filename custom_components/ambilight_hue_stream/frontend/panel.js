@@ -557,7 +557,7 @@ class AmbilightHuePanel extends HTMLElement {
   }
 
   // Short messages about this TV: no colors at all, that support for it is experimental (can be closed for good), and the
-  // question whether the sync works well. That one comes once per TV, after some hours, and only for those who can answer it.
+  // question whether the sync works well. That one is there until it is answered or closed, once per TV, and only for those who can answer it.
   _renderNotes() {
     const el = this.shadowRoot.getElementById("notes");
     if (!el) return;

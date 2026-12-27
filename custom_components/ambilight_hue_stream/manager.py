@@ -40,8 +40,6 @@ from .const import (
     EXTRA_LIGHT_OWN,
     EXTRA_SEPARATE,
     EXTRA_SMOOTHING,
-    FEEDBACK_AFTER_S,
-    FEEDBACK_SAVE_S,
     INPUT_LEAVE_HDMI_S,
     INPUT_SETTLE_S,
     MESH_MAX_HZ,
@@ -354,8 +352,7 @@ class Manager:
         self._restore_scene = f"{DOMAIN}_restore_{entry.entry_id}".lower()  # one per entry: they run side by side
         self._store = preset_store(hass, entry.entry_id)
         self._unsaved = False
-        self._synced_s = 0.0  # how long the lights have followed this TV, counted until the panel may ask how it goes
-        self._answered = False  # that question was answered or closed: never asked again
+        self._answered = False  # the panel's question whether the sync works well was answered or closed: never asked again
         self.presets: dict[str, dict] = {}
         self.active = DEFAULT_ACTIVE
         # Live values of the active preset, read by the streamer thread; "tv" = emulated TV style.
@@ -398,7 +395,7 @@ class Manager:
     # ---- state ---------------------------------------------------------
     async def async_load(self) -> None:
         data = await self._store.async_load() or {}
-        self._synced_s, self._answered = float(data.get("synced_s") or 0), bool(data.get("answered"))
+        self._answered = bool(data.get("answered"))
         presets = data.get("presets") or copy.deepcopy(DEFAULT_PRESETS)
         seen = data.get("defaults_version", 1 if data else DEFAULTS_VERSION)
         for pid, version in _ADDED_IN.items():
@@ -430,7 +427,6 @@ class Manager:
             "active": self.active,
             "presets": self.presets,
             "defaults_version": DEFAULTS_VERSION,
-            "synced_s": round(self._synced_s),
             "answered": self._answered,
         }
 
@@ -494,7 +490,7 @@ class Manager:
             "pause": self.pause_status(),
             "experimental": s.tv.experimental,
             "no_colors": s.tv.no_colors,
-            "feedback": not self._answered and self._synced_s >= FEEDBACK_AFTER_S,
+            "feedback": not self._answered,
         }
 
     # ---- presets -------------------------------------------------------
@@ -1011,19 +1007,6 @@ class Manager:
 
     # ---- "Does the sync work well on your TV?" ---------------------------
     @callback
-    def _count_sync(self, seconds: float) -> None:
-        if self._answered or self._synced_s >= FEEDBACK_AFTER_S:
-            return
-        before = self._synced_s
-        self._synced_s += seconds
-        self._unsaved = True  # written at the latest when the entry is unloaded
-        if self._synced_s >= FEEDBACK_AFTER_S:
-            self._save()
-            self.notify()
-        elif before // FEEDBACK_SAVE_S != self._synced_s // FEEDBACK_SAVE_S:
-            self._save()
-
-    @callback
     def feedback_answered(self) -> None:
         self._answered = True
         self._save()
@@ -1218,7 +1201,6 @@ class Manager:
         lit_at = -1e9  # when the last color was seen
         shown_at = -1e9  # when the sensor was updated last
         shown: tuple[int, int, int] | None = self.tv_color
-        counted_at = time.monotonic()
         while True:
             # While streaming, the stream's own reads are used instead of asking the TV a second time. Some TVs may
             # keep answering those in standby, so the power state still has to be asked for.
@@ -1232,9 +1214,6 @@ class Manager:
                 standby, power_due = False, 0.0
                 color = await self.hass.async_add_executor_job(fetch)
             now = time.monotonic()
-            if layer and color and any(color):
-                self._count_sync(min(now - counted_at, POWER_CHECK_S))
-            counted_at = now
             if layer or not silent:
                 silent_since = None
             elif silent_since is None:

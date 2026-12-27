@@ -911,17 +911,14 @@ async def test_no_pause_after_the_entry_was_unloaded(hass, integration, quick_pa
     assert mgr._pause_timer is None and mgr._pause_unsub is None
 
 
-async def test_the_panel_asks_once_how_it_goes_after_some_hours(hass, integration, hass_storage):
+async def test_the_panel_asks_until_it_is_answered(hass, integration, hass_storage):
     entry = make_entry(hass, area="area-1")
     hass.config_entries.async_update_entry(entry, data={**entry.data, "tv_name": "55OLED909 Philips"})
     await hass.config_entries.async_setup(entry.entry_id)
     key, mgr = f"ambilight_hue_stream.{entry.entry_id}", entry.runtime_data
-    mgr._count_sync(2 * 3600)
-    assert not mgr.status()["feedback"]
+    assert mgr.status()["feedback"]
     await hass.config_entries.async_reload(entry.entry_id)
     mgr = entry.runtime_data
-    assert mgr._synced_s == 2 * 3600  # the time before a restart counts
-    mgr._count_sync(3600)
     assert mgr.status()["feedback"]
 
     connection = Mock()
@@ -933,19 +930,4 @@ async def test_the_panel_asks_once_how_it_goes_after_some_hours(hass, integratio
     assert not mgr.status()["feedback"]
     await hass.config_entries.async_reload(entry.entry_id)
     assert hass_storage[key]["data"]["answered"]
-    entry.runtime_data._count_sync(9 * 3600)
     assert not entry.runtime_data.status()["feedback"]
-
-
-async def test_only_time_with_colors_counts_as_synced(hass, integration):
-    entry = make_entry(hass)
-    await hass.config_entries.async_setup(entry.entry_id)
-    mgr = entry.runtime_data
-    layer = {"left": {"0": {"r": 90, "g": 0, "b": 0}}}
-    black = {"left": {"0": {"r": 0, "g": 0, "b": 0}}}
-    answer = Mock(status_code=200, ok=True, text="", json=Mock(return_value={"powerstate": "On", "layer1": layer}))
-    for shown, counts in ((None, False), (black, False), (layer, True)):
-        mgr._synced_s = 0.0
-        with patch.object(mgr.streamer, "fresh_layer", return_value=shown):
-            await poll(hass, mgr, lambda self, url, **_: answer, 5)
-        assert (mgr._synced_s > 0) is counts
