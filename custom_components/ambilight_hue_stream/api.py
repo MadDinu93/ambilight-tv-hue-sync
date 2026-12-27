@@ -22,7 +22,7 @@ from .tv import Tv
 warnings.filterwarnings("ignore", message="Unverified HTTPS request")
 
 # Shared secret every JointSpace v6 client uses to sign the pairing PIN (published in the Philips app).
-_PAIR_SECRET = base64.b64decode(
+PAIR_SECRET = base64.b64decode(
     "ZmVay1EQVFOaZhwQ4Kv81ypLAZNczV9sG4KkseXWn1NEk6cXmPKO/MCa9sryslvLCFMnNe4Z4CPXzToowvhHvA=="
 )
 
@@ -75,7 +75,7 @@ def tv_pair_grant(tv: Tv, pairing: dict, pin: str) -> tuple[str, str]:
     # The raw digest and "auth_appId", as Home Assistant's own Philips TV integration sends them: a Google TV also
     # accepted the hex digest and "auth_AppId", but Titan OS TVs are only known to work with this.
     sig = base64.b64encode(
-        hmac.new(_PAIR_SECRET, f"{pairing['timestamp']}{pin}".encode(), hashlib.sha1).digest()
+        hmac.new(PAIR_SECRET, f"{pairing['timestamp']}{pin}".encode(), hashlib.sha1).digest()
     ).decode()
     body = {
         "auth": {"auth_appId": "1", "pin": pin, "auth_timestamp": pairing["timestamp"], "auth_signature": sig},

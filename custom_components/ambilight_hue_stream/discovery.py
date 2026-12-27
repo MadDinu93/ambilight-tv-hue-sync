@@ -10,15 +10,18 @@ Everything is local; nothing is sent to the internet.
 from __future__ import annotations
 
 import asyncio
+import base64
 import ipaddress
 import logging
 import warnings
 from typing import Any
 
 import requests
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 from urllib3.exceptions import InsecureRequestWarning, NewConnectionError
 
 from . import hue_http
+from .api import PAIR_SECRET
 from .tv import Tv, unauthorized
 
 _LOGGER = logging.getLogger(__name__)
@@ -101,6 +104,18 @@ def _android(data: dict, featuring: dict) -> bool:
     return "intent" in str((featuring.get("jsonfeatures") or {}).get("activities"))
 
 
+def _decrypted(value: Any) -> str:
+    """A field of `/system` that newer TVs encrypt (AES-CBC, the first block is the IV) with the key also used for pairing."""
+    try:
+        raw = base64.b64decode(value or "")  # ends with a line break on a Google TV
+        decryptor = Cipher(algorithms.AES(PAIR_SECRET[:16]), modes.CBC(raw[:16])).decryptor()
+        text = decryptor.update(raw[16:]) + decryptor.finalize()
+        text = text[: -text[-1]].decode("ascii")
+    except (ValueError, TypeError, IndexError):  # not encrypted like this
+        return ""
+    return text if text.isprintable() and len(text) <= 40 else ""
+
+
 def system_of(data: Any) -> dict[str, str] | None:
     """The useful part of the answer to `/system`, or None when it is not from a Philips TV."""
     if not isinstance(data, dict):
@@ -113,7 +128,7 @@ def system_of(data: Any) -> dict[str, str] | None:
     featuring = data.get("featuring") if isinstance(data.get("featuring"), dict) else {}
     return {
         "name": str(data.get("name") or ""),
-        "model": str(data.get("model") or ""),
+        "model": str(data.get("model") or "") or _decrypted(data.get("model_encrypted")),
         # Google TVs tell their system at the top ("MSAF_2019_P"), Titan OS among the features ("Linux").
         "platform": str(data.get("os_type") or (featuring.get("systemfeatures") or {}).get("os_type") or ""),
         "android": _android(data, featuring),
@@ -300,7 +315,7 @@ async def async_discover(hass: Any, azc: Any, wait: float = 3.0) -> dict[str, li
             cast = tv_hosts[ip]["props"]
             # Prefer the friendly names the TV advertises over JointSpace's generic one.
             res["name"] = cast.get("fn") or res["name"] or "Philips TV"
-            res["model"] = cast.get("md") or res["model"]
+            res["model"] = res["model"] or cast.get("md") or ""
             tvs.append(res)
     bridges = [r for r in br_results if isinstance(r, dict)]
     key = lambda d: (not d["compatible"], d["name"].lower(), d["host"])  # noqa: E731

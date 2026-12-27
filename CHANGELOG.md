@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.13.1
+
+Restart Home Assistant after updating, then reload the browser page.
+
+### Fixed: the model of the TV was not found
+
+- Many TVs tell their model only in encrypted form. The setup, the report and *Does the sync work well on your TV?* now read it, so it no longer has to be typed.
+
+### New in 0.13.0, if you come from an older version
+
+- **Pause reaction:** the lights can get brighter, turn white or a color you pick, or go back to their earlier colors while a film is paused.
+- **The TV is found again** when its IP address changes.
+- **Quicker lights:** new colors are sent right away, and a quick Google TV or Android TV is read about 40 times a second.
+- **Dark scenes:** with *Ambilight on dark content* on, dimmed lights no longer go out, and they flicker less in a still picture.
+- **Non-Hue lights:** smoother with *Small steps*, and their settings count for all presets.
+- **Does it work on your TV?** The panel asks once. Confirmed so far: OLED909 and OLED806.
+
+All details are in the [notes of 0.13.0](https://github.com/MadDinu93/ambilight-tv-hue-sync/releases/tag/v0.13.0).
+
 ## 0.13.0
 
 Restart Home Assistant after updating, then reload the browser page.

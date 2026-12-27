@@ -46,7 +46,7 @@ def short(tv: Tv, system: dict | None, tv_name: str | None, version: str) -> dic
     android = system.get("android", not tv.experimental)
     return {
         "model": None if model == NO_MODEL else model,
-        "system": f"Google TV / Android TV ({platform})" if android else platform,
+        "system": platform if not android else "Google TV / Android TV" + (f" ({platform})" if platform != "?" else ""),
         "version": version,
     }
 

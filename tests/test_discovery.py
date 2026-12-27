@@ -1,5 +1,6 @@
 """Recognising a Hue bridge from the answer it gives without a key."""
 
+import base64
 import http.server
 import threading
 from unittest.mock import Mock
@@ -7,7 +8,8 @@ from unittest.mock import Mock
 import pytest
 import requests
 
-from custom_components.ambilight_hue_stream import discovery, hue_http
+from custom_components.ambilight_hue_stream import discovery, hue_http, report
+from custom_components.ambilight_hue_stream.api import PAIR_SECRET
 from custom_components.ambilight_hue_stream.tv import Tv
 
 HOST = "192.0.2.20"
@@ -133,3 +135,37 @@ async def test_the_tv_is_looked_for_among_philips_tvs_only(monkeypatch):
     tv = Tv("192.0.2.1", "me", "secret")
     assert await discovery.async_find_tv(None, None, tv, {"192.0.2.4"}) == ("192.0.2.7", {"192.0.2.5"})
     assert asked == ["192.0.2.5", "192.0.2.6", "192.0.2.7"]
+
+
+def encrypted(text):
+    from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+    data, iv = text.encode(), b"0123456789abcdef"
+    fill = 16 - len(data) % 16
+    encryptor = Cipher(algorithms.AES(PAIR_SECRET[:16]), modes.CBC(iv)).encryptor()
+    return base64.b64encode(iv + encryptor.update(data + bytes([fill]) * fill) + encryptor.finalize()).decode()
+
+
+@pytest.mark.parametrize(
+    ("fields", "model"),
+    [
+        ({"model_encrypted": encrypted("55OLED909/12")}, "55OLED909/12"),
+        ({"model_encrypted": encrypted("55OLED909/12") + "\n"}, "55OLED909/12"),  # as a 55OLED909 sends it
+        ({"model": "55PUS7181/12", "model_encrypted": encrypted("other")}, "55PUS7181/12"),
+        ({"model_encrypted": "not base64!"}, ""),
+        ({"model_encrypted": base64.b64encode(b"x" * 20).decode()}, ""),
+        ({"model_encrypted": base64.b64encode(bytes(range(48))).decode()}, ""),
+        ({"model_encrypted": ""}, ""),
+        ({"model_encrypted": 5}, ""),
+        ({}, ""),
+    ],
+)
+def test_the_model_is_read_also_when_the_tv_encrypts_it(fields, model):
+    found = discovery.system_of({"api_version": {"Major": 6}, "serialnumber_encrypted": encrypted("FZ1A0000000001"), **fields})
+    assert found["model"] == model
+    assert "FZ1A" not in str(found)  # the serial number is left alone
+
+
+def test_no_question_mark_when_the_tv_is_off():
+    assert report.short(Tv(HOST), None, "Philips TV", "1.2.3") == {"model": None, "system": "Google TV / Android TV", "version": "1.2.3"}
+    assert report.short(Tv(HOST), None, "Philips TV 55OLED909/12", "1.2.3")["model"] == "55OLED909/12"
