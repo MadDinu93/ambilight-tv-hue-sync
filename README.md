@@ -12,6 +12,8 @@ with its own place around the screen. They change less often than the Hue lights
 
 **Does it work on your TV?** Confirmed so far: OLED909 and OLED806. Please [tell me your model](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/2).
 
+**What's new?** See the [notes of every version](https://github.com/MadDinu93/ambilight-tv-hue-sync/releases).
+
 > Not affiliated with Philips, TP Vision, Signify or Home Assistant. Philips, Ambilight and Hue are trademarks of their owners.
 
 ## Features
