@@ -290,5 +290,15 @@
  "Warm or cool white": "Warmes oder kühles Weiß",
  "Left is warm like candlelight, right is cool like daylight.": "Links ist es warm wie Kerzenlicht, rechts kühl wie Tageslicht.",
  "Color": "Farbe",
- "Tap to choose from the palette. How bright it is, is set below.": "Antippen, um aus der Palette zu wählen. Die Helligkeit wird unten eingestellt."
+ "Tap to choose from the palette. How bright it is, is set below.": "Antippen, um aus der Palette zu wählen. Die Helligkeit wird unten eingestellt.",
+ "Does the sync work well on your TV?": "Funktioniert die Synchronisierung auf deinem Fernseher gut?",
+ "Your answer helps others to know which TVs work. This question goes away for good once you answer or close it.": "Deine Antwort hilft anderen zu wissen, welche Fernseher funktionieren. Die Frage verschwindet dauerhaft, sobald du antwortest oder sie schließt.",
+ "Yes, it works": "Ja, funktioniert",
+ "Not really": "Nicht wirklich",
+ "Thank you! Please share your TV's model": "Danke! Teile uns bitte das Modell deines Fernsehers mit",
+ "Model (on the sticker at the back of the TV, for example 55OLED806)": "Modell (auf dem Aufkleber an der Rückseite des Fernsehers, zum Beispiel 55OLED806)",
+ "Only this is sent:": "Nur das wird gesendet:",
+ "Send on GitHub": "Auf GitHub senden",
+ "Copy": "Kopieren",
+ "GitHub opens with the text filled in. Nothing is sent before you submit it there. It needs a GitHub account, and the issue is public.": "GitHub öffnet sich mit dem ausgefüllten Text. Nichts wird gesendet, bevor du ihn dort abschickst. Du brauchst ein GitHub-Konto, und der Beitrag ist öffentlich."
 }

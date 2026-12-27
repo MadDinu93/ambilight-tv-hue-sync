@@ -13,6 +13,10 @@
 
 - *Pause reaction* in the panel: choose which media players of Home Assistant to follow, and what the lights do while one of them is paused: keep the colors of the screen at a brightness and saturation of your choice (dark scenes get brighter), show a warm or cool white or a color you pick, or go back to the colors from before the sync. Off until you choose a player. The panel lists the players that can tell that they are paused; a box that is not in Home Assistant cannot be followed.
 
+### New: the panel asks once whether the sync works on your TV
+
+- After about three hours of sync, the panel asks whether it works well on your TV. *Yes* shows the model, system and version that you can send on GitHub, *Not really* opens the report about your TV. Nothing is sent by itself, and the question goes away for good once you answer or close it.
+
 ### Improved: Ambilight on dark content
 
 - With *Low*, *Medium* or *High*, no light is dimmed below what it can show, so that it does not go out on dark scenes. The lowest level of each Hue light is read from the bridge; other lights stay just above the level at which they are switched off. This matters most with a low *Max brightness*. *Off* still turns the lights off.

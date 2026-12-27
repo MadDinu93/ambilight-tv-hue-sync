@@ -290,5 +290,15 @@
  "Warm or cool white": "Warm of koel wit",
  "Left is warm like candlelight, right is cool like daylight.": "Links is warm als kaarslicht, rechts koel als daglicht.",
  "Color": "Kleur",
- "Tap to choose from the palette. How bright it is, is set below.": "Tik om uit het palet te kiezen. De helderheid stel je hieronder in."
+ "Tap to choose from the palette. How bright it is, is set below.": "Tik om uit het palet te kiezen. De helderheid stel je hieronder in.",
+ "Does the sync work well on your TV?": "Werkt de synchronisatie goed op je tv?",
+ "Your answer helps others to know which TVs work. This question goes away for good once you answer or close it.": "Je antwoord helpt anderen te weten welke tv's werken. Deze vraag verdwijnt voorgoed zodra je antwoordt of haar sluit.",
+ "Yes, it works": "Ja, het werkt",
+ "Not really": "Niet echt",
+ "Thank you! Please share your TV's model": "Bedankt! Deel alsjeblieft het model van je tv",
+ "Model (on the sticker at the back of the TV, for example 55OLED806)": "Model (op de sticker aan de achterkant van de tv, bijvoorbeeld 55OLED806)",
+ "Only this is sent:": "Alleen dit wordt verstuurd:",
+ "Send on GitHub": "Versturen via GitHub",
+ "Copy": "Kopiëren",
+ "GitHub opens with the text filled in. Nothing is sent before you submit it there. It needs a GitHub account, and the issue is public.": "GitHub opent met de ingevulde tekst. Er wordt niets verstuurd voordat je het daar indient. Je hebt een GitHub-account nodig en het bericht is openbaar."
 }

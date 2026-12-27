@@ -15,7 +15,8 @@ from .const import AUTO_OFF, CONF_ADB, OPT_AUTO, TV_MENU_CATEGORIES, TV_MENU_STY
 from .tv import Tv
 
 # A model number of Philips, such as 55OLED806 or 55PUS8108/12.
-MODEL = re.compile(r"(?<![A-Za-z0-9])\d{2}(?:OLED|P[A-Z]{2})\d{3,4}[A-Z]?(?:/\d{2})?(?![A-Za-z0-9])")
+MODEL = re.compile(r"(?<![A-Za-z0-9])\d{2}(?:[MO]LED|P[A-Z]{2})\d{3,4}[A-Z]?(?:/\d{2})?(?![A-Za-z0-9])")
+NO_MODEL = "not told by the TV"
 # What may identify somebody in an error text: whole links, addresses, and long codes (keys, ids, serial numbers).
 PRIVATE = re.compile(r"\S*://\S*|\b\d{1,3}(?:\.\d{1,3}){3}\b|\b(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}\b|host='[^']*'|/\S+|\b[\w-]{16,}\b")
 PRESET_KEYS = (
@@ -34,7 +35,20 @@ def model_of(*texts: str | None) -> str:
     for text in texts:
         if found := MODEL.search(text or ""):
             return found[0]
-    return "not told by the TV"
+    return NO_MODEL
+
+
+def short(tv: Tv, system: dict | None, tv_name: str | None, version: str) -> dict[str, str | None]:
+    """For a TV on which everything works: its model (None when it does not tell), its system and the version used."""
+    system = system or {}
+    model = model_of(system.get("model"), system.get("name"), tv_name)
+    platform = plain(system.get("platform") or tv.platform)
+    android = system.get("android", not tv.experimental)
+    return {
+        "model": None if model == NO_MODEL else model,
+        "system": f"Google TV / Android TV ({platform})" if android else platform,
+        "version": version,
+    }
 
 
 def read_details(tv: Tv) -> dict[str, str]:

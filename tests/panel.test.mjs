@@ -407,3 +407,73 @@ test("players for the pause reaction are chosen from a list and shown in the fie
   assert.deepEqual(p._state.pause.players, []); // refused
   assert.match(field(), /Choose players/);
 });
+
+test("the question whether the sync works comes once, only for administrators", async () => {
+  const p = open({ feedback: (x) => (x.answer === "yes" ? { model: "55OLED909", system: "Google TV", version: "1.2.3" } : {}) });
+  const parts = { "#feedback-text": {}, "#feedback-send": {}, "#tv-model": null };
+  let buttons = [];
+  const el = { innerHTML: "", querySelectorAll: () => buttons, querySelector: (s) => parts[s] };
+  p.shadowRoot.getElementById = (id) => (id === "notes" ? el : null);
+  const show = (admin, more) => { p._hass = { user: { is_admin: admin } }; p._state = state(undefined, { feedback: true, ...more }); p._renderNotes(); };
+  show(false);
+  assert.doesNotMatch(el.innerHTML, /note/);
+  show(true, { no_colors: true });
+  assert.doesNotMatch(el.innerHTML, /work well/);
+  show(true, { experimental: true });
+  assert.match(el.innerHTML, /work well on your TV.*goes away for good/s);
+  assert.doesNotMatch(el.innerHTML, /is experimental/); // one question at a time
+  buttons = [{ dataset: { act: "answer", answer: "yes" } }];
+  show(true);
+  await buttons[0].onclick();
+  assert.deepEqual(p.sent.at(-1), ["feedback", { answer: "yes" }]);
+  assert.match(el.innerHTML, /Only this is sent/);
+  assert.doesNotMatch(el.innerHTML, /work well on|tv-model/);
+  const text = "TV: 55OLED909\nWorks: yes\nSystem: Google TV\nVersion: 1.2.3";
+  assert.equal(parts["#feedback-text"].textContent, text);
+  const url = new URL(parts["#feedback-send"].href);
+  assert.equal(url.origin + url.pathname, "https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/new");
+  assert.equal(url.searchParams.get("title"), "TV report: 55OLED909 works");
+  assert.equal(url.searchParams.get("body"), "```\n" + text + "\n```\n");
+  buttons = [{ dataset: { act: "done" } }];
+  p._renderNotes();
+  el._html = null; p._renderNotes();
+  buttons[0].onclick();
+  assert.doesNotMatch(el.innerHTML, /note/);
+});
+
+test("a TV that does not tell its model is asked about, and what is typed stays", async () => {
+  const p = open({ feedback: { model: null, system: "Linux", version: "1.2.3" } });
+  const input = { value: "" }, parts = { "#feedback-text": {}, "#feedback-send": {}, "#tv-model": input };
+  const el = { innerHTML: "", querySelectorAll: () => [], querySelector: (s) => parts[s] };
+  p.shadowRoot.getElementById = (id) => (id === "notes" ? el : null);
+  p._hass = { user: { is_admin: true } };
+  p._state = state(undefined, { feedback: true });
+  await p._answer("yes");
+  assert.match(el.innerHTML, /tv-model/);
+  assert.match(parts["#feedback-text"].textContent, /^TV: \(please add the model\)/);
+  input.value = "43PUS8400 & <b>";
+  input.oninput();
+  assert.match(parts["#feedback-text"].textContent, /^TV: 43PUS8400 & <b>\n/);
+  assert.equal(new URL(parts["#feedback-send"].href).searchParams.get("title"), "TV report: 43PUS8400 & <b> works");
+  input.value = ""; // the page was drawn again
+  p._renderNotes();
+  assert.equal(input.value, "43PUS8400 & <b>");
+});
+
+test("\"Not really\" opens the report, and a failed answer keeps the question", async () => {
+  const p = open({ feedback: new Error("Unauthorized") });
+  let opened = 0;
+  p._openReport = () => { opened += 1; };
+  const el = { innerHTML: "", querySelectorAll: () => [] };
+  p.shadowRoot.getElementById = (id) => (id === "notes" ? el : null);
+  p._hass = { user: { is_admin: true } };
+  p._state = state(undefined, { feedback: true });
+  await p._answer("no");
+  assert.equal(opened, 0);
+  assert.match(el.innerHTML, /work well on your TV/);
+  assert.doesNotMatch(el.innerHTML, /disabled/);
+  p._msg = async () => ({});
+  await p._answer("no");
+  assert.equal(opened, 1);
+  assert.doesNotMatch(el.innerHTML, /note/);
+});

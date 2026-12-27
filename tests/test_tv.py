@@ -377,7 +377,7 @@ async def test_the_report_is_complete_and_has_nothing_personal(hass, integration
 
 @pytest.mark.parametrize(
     ("name", "model"),
-    [("55OLED806", "55OLED806"), ("65PUS8209/12", "65PUS8209/12"), ("Living 48OLED911/12 Anna", "48OLED911/12"), ("Anna 2019", "not told by the TV"), (None, "not told by the TV")],
+    [("55OLED806", "55OLED806"), ("65PUS8209/12", "65PUS8209/12"), ("55MLED920/12", "55MLED920/12"), ("Living 48OLED911/12 Anna", "48OLED911/12"), ("Anna 2019", "not told by the TV"), (None, "not told by the TV")],
 )
 def test_model_is_taken_out_of_a_name(name, model):
     assert report.model_of("", name) == model

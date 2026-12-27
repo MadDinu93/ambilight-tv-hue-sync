@@ -290,5 +290,15 @@
  "Warm or cool white": "Alb cald sau rece",
  "Left is warm like candlelight, right is cool like daylight.": "În stânga e cald ca lumina de lumânare, în dreapta e rece ca lumina zilei.",
  "Color": "Culoare",
- "Tap to choose from the palette. How bright it is, is set below.": "Apasă ca să alegi din paletă. Luminozitatea se stabilește mai jos."
+ "Tap to choose from the palette. How bright it is, is set below.": "Apasă ca să alegi din paletă. Luminozitatea se stabilește mai jos.",
+ "Does the sync work well on your TV?": "Merge bine sincronizarea pe televizorul tău?",
+ "Your answer helps others to know which TVs work. This question goes away for good once you answer or close it.": "Răspunsul tău îi ajută pe alții să știe ce televizoare sunt compatibile. Întrebarea dispare definitiv după ce răspunzi sau o închizi.",
+ "Yes, it works": "Da, merge",
+ "Not really": "Nu prea",
+ "Thank you! Please share your TV's model": "Mulțumesc! Spune-ne ce televizor ai",
+ "Model (on the sticker at the back of the TV, for example 55OLED806)": "Modelul (pe eticheta din spatele televizorului, de exemplu 55OLED806)",
+ "Only this is sent:": "Se trimite doar atât:",
+ "Send on GitHub": "Trimite pe GitHub",
+ "Copy": "Copiază",
+ "GitHub opens with the text filled in. Nothing is sent before you submit it there. It needs a GitHub account, and the issue is public.": "GitHub se deschide cu textul completat. Nimic nu se trimite până nu confirmi acolo. Ai nevoie de un cont GitHub, iar mesajul este public."
 }

@@ -151,6 +151,9 @@ has where the setup stopped, the TV's model and system, and what it answered to 
 
 The report in the panel is most useful with a colorful picture on the TV, and helps most for TVs that are not a Google TV.
 
+After about three hours of sync, the panel also asks administrators once whether it works well on the TV. *Yes* shows the TV's model and system and the version of the
+integration, which you can send on GitHub; *Not really* opens the report. The question goes away for good once you answer or close it.
+
 ## Presets and settings
 
 | Setting | What it does |

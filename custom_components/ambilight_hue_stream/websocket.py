@@ -45,7 +45,7 @@ def _lights(hass: HomeAssistant) -> list[dict]:
 
 @callback
 def async_register(hass: HomeAssistant) -> None:
-    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_colors, ws_connection_test, ws_report, ws_import, ws_detect_rate, ws_set_auto, ws_set_pause, ws_ask_adb, ws_pairs, ws_set_area):
+    for cmd in (ws_get, ws_activate, ws_save, ws_delete, ws_run, ws_reset, ws_refresh_positions, ws_subscribe, ws_colors, ws_connection_test, ws_report, ws_import, ws_detect_rate, ws_set_auto, ws_set_pause, ws_ask_adb, ws_feedback, ws_pairs, ws_set_area):
         websocket_api.async_register_command(hass, cmd)
 
 
@@ -266,6 +266,20 @@ def ws_ask_adb(hass, connection, msg):
     if mgr.adb:
         mgr.adb.ask_again()
     _reply(hass, connection, msg, mgr)
+
+
+@websocket_api.require_admin
+@websocket_api.websocket_command(
+    {vol.Required("type"): f"{DOMAIN}/feedback", vol.Optional("entry_id"): str, vol.Required("answer"): vol.In(("yes", "no", "close"))}
+)
+@websocket_api.async_response
+async def ws_feedback(hass, connection, msg):
+    """"Does the sync work well on your TV?" was answered or closed. After "yes": what the user may send, which the panel shows."""
+    if (mgr := _need_manager(hass, connection, msg)) is None:
+        return
+    result = await mgr.async_feedback() if msg["answer"] == "yes" else {}
+    mgr.feedback_answered()
+    connection.send_result(msg["id"], result)
 
 
 @websocket_api.require_admin

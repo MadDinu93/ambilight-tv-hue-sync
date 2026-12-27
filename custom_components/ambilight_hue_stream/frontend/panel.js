@@ -250,7 +250,7 @@ class AmbilightHuePanel extends HTMLElement {
     if (!this._confirmDiscard()) { this._renderEntries(); return; }
     await this._flush();
     if (this._unsub) this._unsub();
-    this._unsub = this._editId = this._draft = this._net = this._netErr = this._report = this._reportErr = null;
+    this._unsub = this._editId = this._draft = this._net = this._netErr = this._report = this._reportErr = this._feedback = null;
     this._detect = {};
     this._built = false; // presets of two TVs can have the same id: keep nothing of what was typed
     this._entryId = id;
@@ -556,7 +556,8 @@ class AmbilightHuePanel extends HTMLElement {
     el.querySelector("#run").onclick = () => this._toggleRun();
   }
 
-  // Short messages about this TV: no colors at all, and that support for it is experimental (can be closed for good).
+  // Short messages about this TV: no colors at all, that support for it is experimental (can be closed for good), and the
+  // question whether the sync works well. That one comes once per TV, after some hours, and only for those who can answer it.
   _renderNotes() {
     const el = this.shadowRoot.getElementById("notes");
     if (!el) return;
@@ -565,13 +566,71 @@ class AmbilightHuePanel extends HTMLElement {
     try { closed = closed || localStorage.getItem(key) === "closed"; } catch { /* storage is blocked */ }
     const report = `<button class="small ghost" data-act="report">${tr("Send a report")}</button>`;
     const question = s.tv_online && s.auto?.question;
+    const ask = s.feedback && !s.no_colors && !this._feedback && this._hass?.user?.is_admin;
     this._setHtml(el, `
       ${question ? `<div class="card note"><span>${question === "asking" ? tr("The TV asks “Allow USB debugging?”. Accept it there and tick “Always allow”, so that the TV's input is known. The question goes away when the input is changed.") : tr("The TV source sensor (ADB) was not allowed on the TV, so its input is not known. Let the TV ask again, or switch the sensor off with Reconfigure.")}${question === "asking" && s.auto.fingerprint ? `<br><small>${tr("It comes from this integration if the TV shows this fingerprint: {key}", { key: `<code>${esc(s.auto.fingerprint)}</code>` })}</small>` : ""}</span><button class="small ghost" data-act="adb">${tr("Ask again on the TV")}</button></div>` : ""}
       ${s.no_colors ? `<div class="card note bad"><span>${tr("The TV has not shown a single color for a while. Is Ambilight switched on, and is there a picture? If so, this TV may not give its colors to other devices.")}</span>${report}</div>` : ""}
-      ${s.experimental && !closed ? `<div class="card note"><span>${tr("Support for this TV is experimental.")}</span>${report}<button class="small ghost" data-act="close" aria-label="${tr("Close")}" title="${tr("Close")}">✕</button></div>` : ""}`);
+      ${ask ? this._askHtml() : this._feedback ? this._feedbackHtml(this._feedback) : ""}
+      ${s.experimental && !closed && !ask ? `<div class="card note"><span>${tr("Support for this TV is experimental.")}</span>${report}<button class="small ghost" data-act="close" aria-label="${tr("Close")}" title="${tr("Close")}">✕</button></div>` : ""}`);
     el.querySelectorAll("button").forEach((b) => {
-      b.onclick = () => (b.dataset.act === "adb" ? this._askAdb(b) : b.dataset.act === "report" ? this._openReport() : this._closeNote(key));
+      const act = { adb: () => this._askAdb(b), report: () => this._openReport(), close: () => this._closeNote(key), answer: () => this._answer(b.dataset.answer),
+        copy: async () => { b.textContent = (await this._copy(this._feedbackText())) ? tr("Copied") : tr("Select the text and copy it"); },
+        done: () => { this._feedback = null; this._renderNotes(); } }[b.dataset.act];
+      b.onclick = act;
     });
+    if (this._feedback) this._fillFeedback(el);
+  }
+
+  _askHtml() {
+    const button = (answer, text, more = "") => `<button class="small ${answer === "yes" ? "" : "ghost"}" data-act="answer" data-answer="${answer}" ${this._answering ? "disabled" : ""} ${more}>${text}</button>`;
+    return `<div class="card note ask"><span><b>${tr("Does the sync work well on your TV?")}</b><br><small class="muted">${tr("Your answer helps others to know which TVs work. This question goes away for good once you answer or close it.")}</small></span>
+      <div class="answers">${button("yes", tr("Yes, it works"))}${button("no", tr("Not really"))}${button("close", "✕", `aria-label="${tr("Close")}" title="${tr("Close")}"`)}</div></div>`;
+  }
+
+  async _answer(answer) {
+    if (this._answering) return;
+    const entry = this._entryId;
+    this._answering = true; this._renderNotes();
+    let result = null;
+    try { result = await this._msg("feedback", { answer }); } catch (e) { alert(tr(String(e.message || e))); }
+    this._answering = false;
+    if (result && entry === this._entryId) {
+      this._state = { ...this._state, feedback: false };
+      if (answer === "yes") this._feedback = { ...result, asked: !result.model, model: result.model ?? "" };
+    }
+    this._renderNotes();
+    if (result && entry === this._entryId && answer === "no") this._openReport();
+  }
+
+  // After "Yes": all that would be sent, and the way to send it. The model is asked for when the TV does not tell it.
+  _feedbackHtml(f) {
+    return `<div class="card note thanks"><div class="h"><span>${tr("Thank you! Please share your TV's model")}</span><button class="small ghost" data-act="done" aria-label="${tr("Close")}" title="${tr("Close")}">✕</button></div>
+      ${f.asked ? `<div class="field"><label for="tv-model">${tr("Model (on the sticker at the back of the TV, for example 55OLED806)")}</label><input id="tv-model" maxlength="30" autocomplete="off"></div>` : ""}
+      <div class="muted">${tr("Only this is sent:")}</div>
+      <pre class="sent" id="feedback-text"></pre>
+      <div class="row btns wrapbtns"><a class="button" id="feedback-send" target="_blank" rel="noopener noreferrer">${tr("Send on GitHub")}</a>
+        <button class="ghost" data-act="copy">${tr("Copy")}</button></div>
+      <div class="muted">${tr("GitHub opens with the text filled in. Nothing is sent before you submit it there. It needs a GitHub account, and the issue is public.")}</div></div>`;
+  }
+
+  // Always English, like the report.
+  _feedbackText() {
+    const f = this._feedback;
+    return `TV: ${f.model.trim() || "(please add the model)"}\nWorks: yes\nSystem: ${f.system}\nVersion: ${f.version}`;
+  }
+
+  _fillFeedback(el) {
+    const input = el.querySelector("#tv-model");
+    const fill = () => {
+      const text = this._feedbackText(), model = this._feedback.model.trim();
+      el.querySelector("#feedback-text").textContent = text;
+      el.querySelector("#feedback-send").href = this._newIssue(`TV report: ${model ? `${model} works` : ""}`, `\`\`\`\n${text}\n\`\`\`\n`);
+    };
+    if (input) {
+      if (input.value !== this._feedback.model) input.value = this._feedback.model;
+      input.oninput = () => { this._feedback.model = input.value; fill(); };
+    }
+    fill();
   }
 
   async _askAdb(button) {
@@ -768,8 +827,10 @@ class AmbilightHuePanel extends HTMLElement {
   // Always English: it is what the developer and other users read.
   _issueUrl(report) {
     const body = `TV model (on the sticker at the back, for example 55OLED806):\n\nWhat works well or behaves oddly:\n\n\`\`\`\n${report}\n\`\`\`\n`;
-    return `${ISSUES}?title=${encodeURIComponent("TV report: ")}&body=${encodeURIComponent(body)}`;
+    return this._newIssue("TV report: ", body);
   }
+
+  _newIssue(title, body) { return `${ISSUES}?title=${encodeURIComponent(title)}&body=${encodeURIComponent(body)}`; }
 
   async _copy(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch { /* only allowed over HTTPS */ }
@@ -1210,7 +1271,8 @@ const CSS = `
   #notes { display:grid; gap:12px; } #notes:not(:has(.note)) { display:none; }
   .note { display:flex; align-items:center; gap:8px; flex-wrap:wrap; padding:8px 12px; font-size:14px; }
   .note span { flex:1 1 200px; } .note.bad { border-left:4px solid var(--error-color); }
-  #report { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; line-height:1.5; padding:10px 12px; margin:8px 0; border-radius:8px; background: var(--secondary-background-color); user-select:text; }
+  .note.ask span { flex-basis:300px; } .answers { display:flex; gap:8px; } .thanks { display:block; padding:14px; }
+  #report, .sent { white-space:pre-wrap; overflow-wrap:anywhere; font-size:12px; line-height:1.5; padding:10px 12px; margin:8px 0; border-radius:8px; background: var(--secondary-background-color); user-select:text; }
   .btns + .muted { margin-top:8px; }
   a.button { display:inline-flex; align-items:center; min-height:44px; padding:0 16px; border-radius:10px; text-decoration:none; background: var(--primary-color); color: var(--text-primary-color, #fff); }
   .scrollx { overflow-x:auto; }
