@@ -4,7 +4,7 @@
 
 Restart Home Assistant after updating, then reload the browser page.
 
-**Does it work on your TV?** Confirmed so far: 55OLED909 and 65OLED806. Please [tell me your model](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/2).
+**Does it work on your TV?** Confirmed so far: OLED909 and OLED806. Please [tell me your model](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/2).
 
 ### New: the TV is found again when its IP address changes
 
