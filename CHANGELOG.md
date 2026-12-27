@@ -2,6 +2,8 @@
 
 ## Next version (not released yet)
 
+**Does it work on your TV?** Confirmed so far: 55OLED909 and 65OLED806. Please [tell me your model](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/2).
+
 ### New: the TV is found again when its IP address changes
 
 - When the TV has not answered for half a minute, the integration looks for it on the network, and again every minute until it answers. It saves the new address and connects again by itself. A TV is only accepted when it knows the pairing made at setup, so another Philips TV is never used by mistake. A sync that was started by hand has to be started again.
