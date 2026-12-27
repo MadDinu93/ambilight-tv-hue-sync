@@ -9,6 +9,7 @@ The integration needs a Philips TV with Ambilight. The screen size does not matt
 | OLED950 | Google TV / Android TV | ✅ Works |
 | OLED909 | Google TV / Android TV | ✅ Works |
 | OLED806 | Google TV / Android TV | ✅ Works |
+| PUS7304 | Google TV / Android TV | ✅ Works |
 
 ## Not confirmed yet
 

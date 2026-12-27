@@ -10,7 +10,7 @@ That removes the ~1 s lag of REST-based setups, which are limited by the bridge 
 **Other lights can join in next to the Hue lights:** any light in Home Assistant (Zigbee, Matter, Wi-Fi and so on) can follow the TV too,
 with its own place around the screen. They change less often than the Hue lights, and a Hue bridge is still needed.
 
-**Does it work on your TV?** Confirmed so far: OLED950, OLED909 and OLED806. See the [compatibility list](https://github.com/MadDinu93/ambilight-tv-hue-sync/blob/main/docs/COMPATIBILITY.md), or [tell me your model](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/2).
+**Does it work on your TV?** Confirmed so far: OLED950, OLED909, OLED806 and PUS7304. See the [compatibility list](https://github.com/MadDinu93/ambilight-tv-hue-sync/blob/main/docs/COMPATIBILITY.md), or [tell me your model](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/2).
 
 **What's new?** See the [notes of every version](https://github.com/MadDinu93/ambilight-tv-hue-sync/releases).
 
