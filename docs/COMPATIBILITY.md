@@ -2,15 +2,17 @@
 
 The integration needs a Philips TV with Ambilight. The screen size does not matter, so only the series is listed.
 
-## Confirmed
+## Tested by users
 
 | Series | System | Status |
 |---|---|---|
 | OLED950 | Google TV / Android TV | ✅ Works |
 | OLED909 | Google TV / Android TV | ✅ Works |
 | OLED848 | Google TV / Android TV | ✅ Works |
+| OLED820 | Google TV / Android TV | ✅ Works |
 | OLED806 | Google TV / Android TV | ✅ Works |
 | PUS7304 | Google TV / Android TV | ✅ Works |
+| PQS9001 | Titan OS | ❌ Not working yet: the TV sends random values instead of colors ([#8](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/8)) |
 
 ## Not confirmed yet
 
