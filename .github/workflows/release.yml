@@ -38,4 +38,6 @@ jobs:
         run: |
           test "$TAG" = "v$(python3 -c 'import json; print(json.load(open("custom_components/ambilight_hue_stream/manifest.json"))["version"])')"
           # The release becomes visible only after the zip is uploaded.
-          gh release create "$TAG" "$ZIP" --verify-tag --latest --title "$TAG" --notes-file notes.md
+          # A test version (v1.2.3b1) must not be offered to everybody: HACS shows a pre-release only to those who ask for it.
+          case "$TAG" in *[0-9]b[0-9]*) KIND=--prerelease ;; *) KIND=--latest ;; esac
+          gh release create "$TAG" "$ZIP" --verify-tag "$KIND" --title "$TAG" --notes-file notes.md

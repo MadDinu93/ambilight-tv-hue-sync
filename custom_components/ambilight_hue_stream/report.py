@@ -105,7 +105,8 @@ def _source(c: dict[str, Any]) -> str:
     if c["status"] == "black":
         return f"only zeros, {pixels}{speed}"
     changing = f"changing {c['new_per_s']} times/s" if c["changing"] else "not changing"
-    return f"colors, {pixels}, highest value {c['max']}, average {c['average']}, {changing}{speed}"
+    what = "RANDOM VALUES" if c["status"] == "noise" else "colors"
+    return f"{what}, {pixels}, highest value {c['max']}, average {c['average']}, {changing}{speed}"
 
 
 def _times(s: dict[str, Any]) -> str:
@@ -116,6 +117,25 @@ def _times(s: dict[str, Any]) -> str:
 
 def _error(text: str | None) -> str:
     return PRIVATE.sub("...", text)[:200] if text else "none"
+
+
+def sources(tv: Tv, system: dict | None, tv_name: str | None, versions: tuple[str, str], result: dict[str, Any]) -> str:
+    """The result of the longer test of the color lists (see colortest.py)."""
+    system = system or {}
+    return "\n".join([
+        f"Ambilight TV + Hue Sync {versions[0]}, Home Assistant {versions[1]}",
+        f"Model: {model_of(system.get('model'), system.get('name'), tv_name)}",
+        f"System: {plain(system.get('platform') or tv.platform)}, API {plain(system.get('api'))}, software {plain(system.get('software'))}",
+        "",
+        "[Color sources]",
+        *result["lines"],
+        "",
+        "[Ambilight]",
+        *result["about"],
+        "",
+        "[First answers: left|top|right|bottom, two hex digits each for red, green and blue]",
+        *result["raw"],
+    ])
 
 
 def build(

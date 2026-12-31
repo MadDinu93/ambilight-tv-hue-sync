@@ -100,8 +100,16 @@ const COLOR_CHECK = {
   measured: { mark: "good", title: "Colors arrive.", text: "The TV gives the colors of the picture." },
   processed: { mark: "good", title: "Colors arrive.", text: "This TV only gives the colors of its own Ambilight, so its Ambilight style also changes the lights." },
   black: { mark: "fair", title: "No color.", text: "The TV answers, but everything is black. Put a colorful picture on the TV, make sure Ambilight is on and run the test again." },
+  noise: { mark: "poor", title: "Random values.", text: "The TV sends random numbers instead of the colors of the picture, so the lights cannot follow it." },
   none: { mark: "poor", title: "No colors.", text: "The TV did not give its Ambilight colors." },
 };
+const PLAIN_COLORS = [
+  { value: "black", label: "Black" },
+  { value: "white", label: "White" },
+  { value: "red", label: "Red" },
+  { value: "green", label: "Green" },
+  { value: "blue", label: "Blue" },
+];
 const ISSUES = "https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/new";
 const SMOOTHING_LEVELS = [
   { value: "auto", label: "Auto" },
@@ -793,32 +801,73 @@ class AmbilightHuePanel extends HTMLElement {
     const r = this._report, busy = this._reportBusy;
     el.innerHTML = `
       <div class="muted">${tr("Does something behave oddly, or does everything work well? A report shows the developer how the integration works on your TV. It is most useful with a colorful picture on the TV.")}</div>
-      <div class="row btns"><button id="report-run" ${busy ? "disabled" : ""}>${busy ? tr("Collecting… (about 20 s)") : tr("Create the report")}</button>
+      <div class="row btns"><button id="report-run" ${busy ? "disabled" : ""}>${busy === "report" ? tr("Collecting… (about 20 s)") : tr("Create the report")}</button>
+        <button class="ghost" id="sources-run" ${busy ? "disabled" : ""}>${busy === "sources" ? tr("Testing… (about 2 minutes)") : tr("Test the TV's color sources")}</button>
         ${this._reportErr ? `<span class="err">${esc(this._reportErr)}</span>` : ""}</div>
       ${r ? this._reportHtml(r) : ""}`;
     el.querySelector("#report-run").onclick = () => this._makeReport();
+    el.querySelector("#sources-run").onclick = () => this._makeReport(true);
+    el.querySelectorAll("[data-plain]").forEach((b) => { b.onclick = () => this._capture(b.dataset.plain); });
+    const show = el.querySelector("#show-run");
+    if (show) show.onclick = () => this._capture(null, el.querySelector("#show-on").value);
     const copy = el.querySelector("#report-copy");
-    if (copy) copy.onclick = async () => { copy.textContent = (await this._copy(r.report)) ? tr("Copied") : tr("Select the text and copy it"); };
+    if (copy) copy.onclick = async () => { copy.textContent = (await this._copy(this._reportText(r))) ? tr("Copied") : tr("Select the text and copy it"); };
+  }
+
+  // With the raw answers for the plain colors that were captured after it.
+  _reportText(r) {
+    const lines = PLAIN_COLORS.flatMap((c) => r.captures?.[c.value] ?? []);
+    return lines.length ? `${r.report}\n\n[Plain colors on the screen]\n${lines.join("\n")}` : r.report;
+  }
+
+  // The colors are shown by the integration when a Cast or DLNA player on the TV can do that; by hand otherwise.
+  _capturesHtml(r) {
+    const off = this._reportBusy ? "disabled" : "", done = (c) => (r.captures?.[c.value] ? "✓ " : "");
+    const players = r.players ?? [];
+    return `<div class="sub">${tr("What do the values mean?")}</div>
+      ${players.length ? `<div class="muted">${tr("The integration can show five plain colors on the TV and note its answers. Choose the player that is on the TV now. This interrupts what it plays.")}</div>
+      <div class="field"><label for="show-on">${tr("Player on the TV")}</label><select id="show-on" ${off}>${players.map((p) => `<option value="${esc(p.entity_id)}" ${p.entity_id === this._showOn ? "selected" : ""}>${esc(p.name)}</option>`).join("")}</select></div>
+      <div class="row btns"><button id="show-run" ${off}>${this._reportBusy === "show" ? tr("Showing the colors… (about 1 minute)") : tr("Show the colors and read them")}</button></div>` : ""}
+      <div class="muted">${tr("By hand: fill the whole TV screen with one of these colors, for example with a video of it. Wait 5 seconds, then press that color here. Do this for all five.")}</div>
+      <div class="row btns wrapbtns">${PLAIN_COLORS.map((c) => `<button class="small ghost" data-plain="${c.value}" ${off}>${done(c)}${tr(c.label)}</button>`).join("")}</div>`;
+  }
+
+  async _capture(color, player) {
+    const entry = this._entryId, r = this._report;
+    if (player) this._showOn = player;
+    this._reportBusy = player ? "show" : "capture"; this._reportErr = null; this._renderReport();
+    let found = null, error = null;
+    try {
+      const answer = await this._msg("report", player ? { show_on: player } : { capture: color });
+      found = answer.captures ?? { [color]: answer.lines };
+    } catch (e) { error = tr(e.message || String(e)); }
+    this._reportBusy = false;
+    if (entry === this._entryId) {
+      if (found) r.captures = { ...r.captures, ...found };
+      this._reportErr = error;
+    }
+    this._renderReport();
   }
 
   _reportHtml(r) {
-    const c = r.colors, all = Object.values(c);
-    const v = COLOR_CHECK[["measured", "processed"].find((k) => c[k].status === "colors") ?? (all.some((x) => x.status === "black") ? "black" : "none")];
+    const c = r.colors || {}, seen = r.found ? [r.found] : Object.values(c).map((x) => x.status);
+    const v = COLOR_CHECK[seen.includes("colors") ? (["measured", "processed"].find((k) => c[k]?.status === "colors") ?? "measured") : ["noise", "black"].find((x) => seen.includes(x)) ?? "none"];
     return `<div class="net">
       <div class="verdict ${v.mark}"><b>${tr(v.title)}</b> ${tr(v.text)}</div>
-      <pre id="report">${esc(r.report)}</pre>
+      ${r.found ? this._capturesHtml(r) : ""}
+      <pre id="report">${esc(this._reportText(r))}</pre>
       <div class="muted">${tr("This is all that is sent. It contains no passwords, PIN, keys, IP addresses, serial numbers, or names of your TV, lights or bridge.")}</div>
-      <div class="row btns wrapbtns"><a class="button" href="${esc(this._issueUrl(r.report))}" target="_blank" rel="noopener noreferrer">${tr("Send the report on GitHub")}</a>
-        <button class="ghost" id="report-copy">${tr("Copy the report")}</button></div>
-      <div class="muted">${tr("GitHub opens with the report filled in. You can still change it, and nothing is sent before you submit it there. It needs a GitHub account, and the issue is public.")}</div>
+      <div class="row btns wrapbtns">${r.found ? "" : `<a class="button" href="${esc(this._issueUrl(r.report))}" target="_blank" rel="noopener noreferrer">${tr("Send the report on GitHub")}</a>`}
+        <button class="${r.found ? "" : "ghost"}" id="report-copy">${tr("Copy the report")}</button></div>
+      ${r.found ? "" : `<div class="muted">${tr("GitHub opens with the report filled in. You can still change it, and nothing is sent before you submit it there. It needs a GitHub account, and the issue is public.")}</div>`}
     </div>`;
   }
 
-  async _makeReport() {
+  async _makeReport(sources = false) {
     const entry = this._entryId;
-    this._reportBusy = true; this._reportErr = null; this._renderReport();
+    this._reportBusy = sources ? "sources" : "report"; this._reportErr = null; this._renderReport();
     let result = null, error = null;
-    try { result = await this._msg("report"); } catch (e) { error = tr(e.message || String(e)); }
+    try { result = await this._msg("report", sources ? { sources } : {}); } catch (e) { error = tr(e.message || String(e)); }
     this._reportBusy = false;
     if (entry === this._entryId) { this._report = result ?? this._report; this._reportErr = error; } // not that of another TV
     this._renderReport();

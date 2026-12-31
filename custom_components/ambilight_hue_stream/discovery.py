@@ -129,6 +129,7 @@ def system_of(data: Any) -> dict[str, str] | None:
     return {
         "name": str(data.get("name") or ""),
         "model": str(data.get("model") or "") or _decrypted(data.get("model_encrypted")),
+        "software": str(data.get("softwareversion") or "") or _decrypted(data.get("softwareversion_encrypted")),
         # Google TVs tell their system at the top ("MSAF_2019_P"), Titan OS among the features ("Linux").
         "platform": str(data.get("os_type") or (featuring.get("systemfeatures") or {}).get("os_type") or ""),
         "android": _android(data, featuring),

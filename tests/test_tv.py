@@ -107,7 +107,7 @@ def test_unauthorized_on_a_page_that_claims_to_be_fine(answers, port):
     found = discovery.probe_tv(HOST)
     assert found["compatible"] and found["needs_pin"]
     tv = Tv.from_data({"tv_host": HOST, "tv_api": found["tv_api"]})
-    with pytest.raises(tv_module.TvAuthError):
+    with pytest.raises(tv_module.TvRefusedOnce):
         tv.read(tv.session())
 
 
@@ -227,8 +227,13 @@ def test_a_list_that_does_not_exist(monkeypatch):
 
 
 def test_pairing_that_is_no_longer_valid(monkeypatch):
+    tv = Lists(monkeypatch, measured=401)
+    for _ in range(3):  # not at the first refusal
+        with pytest.raises(tv_module.TvRefusedOnce):
+            tv.read()
+        tv.now += 4
     with pytest.raises(tv_module.TvAuthError):
-        Lists(monkeypatch, measured=401).read()
+        tv.read()
 
 
 def test_pace():

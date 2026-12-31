@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.14.0b1
+
+**A test version for Titan OS TVs whose lights do not follow the picture ([#8](https://github.com/MadDinu93/ambilight-tv-hue-sync/issues/8)).** If your lights follow the TV well, stay on 0.13.1.
+
+Restart Home Assistant after updating, then reload the browser page. Your settings and the pairing stay.
+
+- **Test the TV's color sources**, next to *Create the report*: tries every known way to read the colors (each list, older versions of the interface, HTTP, without the pairing, asking less often) and tells real colors from random values. Stop the sync first and play a colorful video; it takes about 2 minutes. It only reads, and changes nothing on the TV. The result has a few raw color values, but no passwords, addresses or names.
+- **Show the colors and read them**, below that result: the integration shows five plain colors on the TV through a Google Cast or DLNA player and notes the TV's raw answers for each. That tells whether the values are scrambled colors that follow a rule. Without such a player, the colors can be shown and noted by hand.
+- **Random values are recognized** in the report and at the end of the setup, instead of being called colors.
+- **A single refused request** (HTTP 401) no longer asks for a new pairing. Only several in a row over 10 seconds do.
+
 ## 0.13.1
 
 Restart Home Assistant after updating, then reload the browser page.

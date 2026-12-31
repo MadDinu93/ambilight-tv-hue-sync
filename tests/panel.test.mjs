@@ -292,6 +292,18 @@ test("the report is shown in full before it is sent, and goes to GitHub only", (
   assert.ok(url.searchParams.get("body").includes("```\n" + report + "\n```"));
   assert.match(p._reportHtml({ colors: { measured: list("black"), processed: list("black") }, report }), /everything is black/);
   assert.match(p._reportHtml({ colors: { measured: list("refused"), processed: list("no_answer") }, report }), /did not give its Ambilight colors/);
+  assert.match(p._reportHtml({ colors: { measured: list("noise"), processed: list("black") }, report }), /random numbers/);
+  const sources = p._reportHtml({ found: "noise", report }); // too long for a link
+  assert.match(sources, /random numbers/);
+  assert.doesNotMatch(sources, /issues\/new/);
+  assert.match(p._reportHtml({ found: "colors", report }), /Colors arrive/);
+  assert.equal((sources.match(/data-plain=/g) ?? []).length, 5);
+  assert.doesNotMatch(html, /data-plain=/);
+  const captured = { found: "noise", report, captures: { white: ["w 1"], black: ["b 1", "b 2"] } };
+  assert.ok(p._reportText(captured).endsWith("[Plain colors on the screen]\nb 1\nb 2\nw 1"));
+  assert.match(p._reportHtml(captured), /✓ White/);
+  assert.doesNotMatch(sources, /show-run/);
+  assert.match(p._reportHtml({ found: "noise", report, players: [{ entity_id: "media_player.a", name: "Living <b>" }] }), /show-run[\s\S]*Living &lt;b&gt;|Living &lt;b&gt;[\s\S]*show-run/);
 });
 
 test("the note about experimental support is only there for such a TV, and stays closed", () => {

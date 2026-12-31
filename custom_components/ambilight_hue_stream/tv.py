@@ -7,10 +7,11 @@ Everything here does blocking network I/O and must run in the executor or a thre
 
 from __future__ import annotations
 
+import logging
 import statistics
 import time
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, NoReturn
 
 import requests
 from requests.auth import HTTPDigestAuth
@@ -18,11 +19,19 @@ from requests.auth import HTTPDigestAuth
 from .const import CONF_TV_API, CONF_TV_HOST, CONF_TV_PASS, CONF_TV_USER
 from .zones import SIDES
 
+_LOGGER = logging.getLogger(__name__)
+
 # `measured` is the edge of the picture, `processed` what the TV makes of it for its own LEDs.
 MEASURED, PROCESSED = "measured", "processed"
 SWITCH_AFTER_S = 5  # only zeros for this long, on a TV that never showed a color: the other list is tried
 MEASURED_AGAIN_S = 10  # while `processed` is used: how often `measured` is asked whether it has colors after all
 FAILED_TRY_S = 300  # the other list got no answer: asking may upset the TV, so not again soon
+# Some Titan OS TVs of 2026 answer with random numbers (issue #8). Those differ by 85 on average, from one read to the next as
+# well as from one pixel to its neighbor. In a picture neighbors look alike, and it does not change completely all the time.
+NOISE_LEVEL, NOISE_FRAMES = 55, 6  # both have to differ by this much, in so many reads
+# A TV may refuse a single request (issue #8 again): a new pairing is only asked for after so many refusals in a row, and
+# this long after the first one.
+REFUSALS, REFUSED_S = 3, 10
 NO_COLORS_S = 120  # after this long without a single color the panel says so
 READ_GAP_S = 30  # a pause this long means the TV was off, so its zeros are counted from the start again
 
@@ -45,6 +54,31 @@ CAREFUL_S, CAREFUL_MIN_S = 0.25, 0.1  # from the start of one read to the next: 
 
 class TvAuthError(Exception):
     """The TV no longer knows this pairing."""
+
+
+class TvRefusedOnce(requests.RequestException):
+    """The TV refused a request; not yet reason enough to believe that it forgot the pairing."""
+
+
+def rings(layer: dict) -> list[list[tuple[int, int, int]]]:
+    """The pixels of an answer, side by side and in their order."""
+    return [[tuple(c[k] for k in "rgb") for _, c in sorted((layer.get(s) or {}).items(), key=lambda x: int(x[0]))] for s in SIDES]
+
+
+def movement(frames: list[list[list[tuple[int, int, int]]]]) -> tuple[float, float]:
+    """How much the values differ from one read to the next, and from one pixel to its neighbor (medians over the reads)."""
+
+    def differ(pairs) -> float | None:
+        values = [abs(a - b) for one, two in pairs for a, b in zip(one, two)]
+        return statistics.fmean(values) if values else None
+
+    steps = [differ((a, b) for x, y in zip(one, two) for a, b in zip(x, y)) for one, two in zip(frames, frames[1:])]
+    neighbors = [differ(pair for side in frame for pair in zip(side, side[1:])) for frame in frames]
+    return tuple(statistics.median([v for v in values if v is not None] or [0.0]) for values in (steps, neighbors))
+
+
+def random_values(frames: list[list[list[tuple[int, int, int]]]]) -> bool:
+    return len(frames) >= NOISE_FRAMES and min(movement(frames)) >= NOISE_LEVEL
 
 
 def lit(layer: Any) -> bool:
@@ -134,6 +168,7 @@ class Tv:
         self.source = MEASURED
         self.no_colors = False
         self.refuses = False  # it answers, but with "forbidden" or "not found" to what worked before
+        self._refusals, self._refused_at = 0, 0.0
         self._any_color = False  # some list showed a color
         self._settled = False  # `measured` did: it is never left again, because a black scene is black in it too
         self._black_since: float | None = None
@@ -165,14 +200,26 @@ class Tv:
     def _get(self, http: requests.Session, source: str, timeout: float) -> dict | None:
         response = http.get(self.url(f"ambilight/{source}"), timeout=timeout)
         if response.status_code == 401:
-            raise TvAuthError
+            self._refused()
         self.refuses = response.status_code in (403, 404)
         try:
-            return response.json()["layer1"]
+            layer = response.json()["layer1"]
         except (ValueError, KeyError, TypeError, IndexError):
             if unauthorized(response):
-                raise TvAuthError from None
+                self._refused()
             return None
+        self._refusals = 0
+        return layer
+
+    def _refused(self) -> NoReturn:
+        now = time.monotonic()
+        if not self._refusals or now - self._refused_at > READ_GAP_S * 2:
+            self._refusals, self._refused_at = 0, now
+        self._refusals += 1
+        _LOGGER.debug("the TV refused a request (%d in a row, %.0f s)", self._refusals, now - self._refused_at)
+        if self._refusals >= REFUSALS and now - self._refused_at >= REFUSED_S:
+            raise TvAuthError
+        raise TvRefusedOnce("the TV refused a request")
 
     def _try(self, http: requests.Session, source: str, timeout: float) -> dict | None:
         try:
@@ -228,6 +275,7 @@ def _check_source(tv: Tv, http: requests.Session, source: str, pace: Pace, secon
     out: dict[str, Any] = {"status": "no_answer"}
     times: list[float] = []
     first, last, top, changes, failures = None, None, 0, 0, 0
+    frames: list = []
     levels: list[int] = []  # the strongest channel of every pixel: how bright the TV reports its colors
     end = time.monotonic() + seconds
     while time.monotonic() < end and failures < 2:
@@ -247,6 +295,7 @@ def _check_source(tv: Tv, http: requests.Session, source: str, pace: Pace, secon
             sides = [len(layer.get(side) or {}) for side in SIDES]
             pixels = [tuple(c[k] for k in "rgb") for side in layer.values() for c in (side or {}).values()]
             top = max([top, *(v for p in pixels for v in p)])
+            frames.append(rings(layer))
         except (ValueError, KeyError, TypeError, AttributeError):
             return {"status": "refused" if unauthorized(response) else "missing", "http": 200}
         failures = 0
@@ -261,6 +310,8 @@ def _check_source(tv: Tv, http: requests.Session, source: str, pace: Pace, secon
         out = {"status": "colors" if top else "black", "pixels": len(pixels), "sides": sides, "max": top, "changing": changes > 0}
         out["average"] = round(statistics.fmean(levels)) if levels else 0
         time.sleep(pace.wait)
+    if random_values(frames):
+        out["status"] = "noise"
     if times:
         out["ms"] = round(statistics.median(times))
         out["per_s"] = round(1 / (statistics.median(times) / 1000 + pace.wait))
@@ -283,8 +334,9 @@ def check_details(check: dict[str, dict]) -> str:
     """The check in numbers, readable in any language."""
     out = []
     for source, c in check.items():
-        if c["status"] in ("colors", "black"):
-            parts = [f"{c['pixels']} px", f"max {c['max']}"]
+        if c["status"] in ("colors", "black", "noise"):
+            parts = ["random values"] if c["status"] == "noise" else []
+            parts += [f"{c['pixels']} px", f"max {c['max']}"]
             if "ms" in c:
                 parts += [f"{c['per_s']}/s", f"{c['ms']} ms"]
         else:

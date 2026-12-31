@@ -67,6 +67,7 @@ from .const import (
     POWER_MISSING_S,
     SMOOTHING_MODES,
     SOURCE_KEYS,
+    STATIC_URL,
     SOURCES,
     TUNABLE_FALLBACK,
     TUNABLES,
@@ -91,7 +92,7 @@ from .const import (
 
 # Default presets introduced after the first release, keyed by the defaults version that added them.
 _ADDED_IN = {"tv_style": 2, "native": 3}
-from . import discovery, hue_http, nettest, ratetest, report
+from . import colortest, discovery, hue_http, nettest, ratetest, report
 from .hue_http import HueAuthError
 from .streamer import RESTORE_FADE_S, TV_SILENT, Streamer, white
 from .tv import TvAuthError
@@ -1004,6 +1005,66 @@ class Manager:
                 versions=(str((await async_get_integration(self.hass, DOMAIN)).version), HA_VERSION),
             )
             return {"colors": test["colors"], "report": text}
+
+    async def async_test_sources(self) -> dict:
+        """Try every way to read the TV's colors (see colortest.py). Not while the sync asks the TV as well."""
+        if self.streamer.running:
+            raise ValueError("Stop the sync first")
+        async with self._nettest_lock:
+            tv = self.streamer.tv
+            result = await self.hass.async_add_executor_job(colortest.run, tv, lambda: self.streamer.running or self._closing)
+            text = report.sources(
+                tv,
+                await self.hass.async_add_executor_job(discovery.read_system, tv),
+                self.entry.data.get(CONF_TV_NAME),
+                (str((await async_get_integration(self.hass, DOMAIN)).version), HA_VERSION),
+                result,
+            )
+            return {"found": result["found"], "report": text, "players": self.picture_players()}
+
+    async def async_capture(self, color: str) -> list[str]:
+        """The TV's raw answers while its whole screen shows this plain color."""
+        if self.streamer.running:
+            raise ValueError("Stop the sync first")
+        async with self._nettest_lock:
+            return await self.hass.async_add_executor_job(colortest.capture, self.streamer.tv, color)
+
+    def picture_players(self) -> list[dict[str, str]]:
+        """Media players that can show a picture: Google Cast and DLNA, except speakers."""
+        registry, found = er.async_get(self.hass), []
+        for state in self.hass.states.async_all("media_player"):
+            entry = registry.async_get(state.entity_id)
+            if (
+                entry and entry.platform in colortest.SHOWS_PICTURES and state.state != "unavailable"
+                and state.attributes.get("device_class") != "speaker"
+            ):
+                found.append({"entity_id": state.entity_id, "name": state.name})
+        return found
+
+    async def async_show_and_capture(self, player: str) -> dict[str, list[str]]:
+        """Let a player on the TV show the plain colors one after the other, and note the TV's answers for each."""
+        if self.streamer.running:
+            raise ValueError("Stop the sync first")
+        if player not in [p["entity_id"] for p in self.picture_players()]:
+            raise ValueError("This player cannot show the colors")
+        out: dict[str, list[str]] = {}
+        async with self._nettest_lock:
+            try:
+                for i, color in enumerate(colortest.SHOWN):
+                    picture = {"media_content_type": "image/png", "media_content_id": f"{STATIC_URL}/colors/{color}.png"}
+                    await self.hass.services.async_call("media_player", "play_media", {"entity_id": player, **picture}, blocking=True)
+                    await asyncio.sleep(colortest.SHOW_S if i else colortest.FIRST_SHOW_S)
+                    if self.streamer.running or self._closing:
+                        raise ValueError("The sync was started, so the test ended")
+                    state = self.hass.states.get(player)
+                    lines = await self.hass.async_add_executor_job(colortest.capture, self.streamer.tv, color)
+                    out.setdefault(color, []).extend([f"{color}, sent as a picture, player {state.state if state else 'gone'}", *lines])
+            finally:
+                try:
+                    await self.hass.services.async_call("media_player", "media_stop", {"entity_id": player}, blocking=True)
+                except Exception as exc:  # noqa: BLE001 - not every player can be stopped; the result counts
+                    _LOGGER.debug("could not stop %s after the color test: %s", player, exc)
+        return out
 
     # ---- "Does the sync work well on your TV?" ---------------------------
     @callback

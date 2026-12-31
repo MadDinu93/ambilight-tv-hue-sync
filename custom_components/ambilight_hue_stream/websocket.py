@@ -13,6 +13,7 @@ from homeassistant.core import HomeAssistant, callback
 from homeassistant.helpers.dispatcher import async_dispatcher_connect
 from homeassistant.helpers.event import async_track_time_interval
 
+from . import colortest
 from .api import ApiError
 from .areas import async_pairs, async_set_area
 from .const import AUTO_HDMI, AUTO_OFF, AUTO_TV_ON, DOMAIN, OPT_PAUSE, OPT_PAUSE_BRIGHTNESS, OPT_PAUSE_KELVIN, OPT_PAUSE_SATURATION, PAUSE_LIMITS, PAUSE_MODES, SOURCE_KEYS
@@ -363,7 +364,7 @@ async def ws_connection_test(hass, connection, msg):
     connection.send_result(msg["id"], result)
 
 
-@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/report", vol.Optional("entry_id"): str})
+@websocket_api.websocket_command({vol.Required("type"): f"{DOMAIN}/report", vol.Optional("entry_id"): str, vol.Optional("sources", default=False): bool, vol.Optional("capture"): vol.In(colortest.PLAIN), vol.Optional("show_on"): str})
 @websocket_api.async_response
 async def ws_report(hass, connection, msg):
     mgr = _manager(hass, msg.get("entry_id"))
@@ -372,7 +373,13 @@ async def ws_report(hass, connection, msg):
     if mgr._nettest_lock.locked():
         return connection.send_error(msg["id"], "busy", "A connection test is already running")
     try:
-        result = await mgr.async_report()
+        if player := msg.get("show_on"):
+            if not connection.user.is_admin:  # it changes what is on the TV
+                return connection.send_error(msg["id"], "unauthorized", "Only an administrator can do this")
+            return connection.send_result(msg["id"], {"captures": await mgr.async_show_and_capture(player)})
+        if color := msg.get("capture"):
+            return connection.send_result(msg["id"], {"lines": await mgr.async_capture(color)})
+        result = await (mgr.async_test_sources() if msg["sources"] else mgr.async_report())
     except Exception as exc:  # noqa: BLE001 - report any failure to the panel
         return connection.send_error(msg["id"], "failed", str(exc))
     connection.send_result(msg["id"], result)
