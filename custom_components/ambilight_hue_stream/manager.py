@@ -83,6 +83,8 @@ from .const import (
     TV_OTHER_S,
     TV_SEARCH_S,
     TV_STYLE_POLL_S,
+    TV_STYLE_QUICK_FOR_S,
+    TV_STYLE_QUICK_S,
     TV_VIDEO_STYLES,
     TV_WAKE_S,
     ZONE_MODES,
@@ -370,6 +372,7 @@ class Manager:
         self._detecting: set[str] = set()  # lights being rate-tested right now
         self._extra_calls: set[asyncio.Task] = set()
         self._was_running = False
+        self._style_due = asyncio.Event()  # the style of the TV is needed now
         self.tv_color: tuple[int, int, int] | None = None
         self._tv_layer: dict | None = None  # the TV ring read last while not streaming
         self.tv_online = False  # the TV answers (and is not in standby)
@@ -432,6 +435,8 @@ class Manager:
 
     def _apply_active(self) -> None:
         p = self.presets[self.active]
+        if p["source"] != self.settings.get("source"):
+            self._style_due.set()
         self.settings.update(
             {k: p[k] for k in TUNABLES},
             source=p["source"],
@@ -455,6 +460,7 @@ class Manager:
         if running != self._was_running:
             self._was_running = running
             if running:
+                self._style_due.set()
                 self._start_extra()
             else:
                 self.hass.async_create_task(self._stop_extra())
@@ -1076,13 +1082,13 @@ class Manager:
     async def _tv_style_loop(self) -> None:
         import requests
 
-        session = self.streamer.tv.session()
-        url = self.streamer.tv.url("menuitems/settings/current")
+        menu = self.streamer.tv.menu
         nodes = [TV_MENU_STYLE, TV_MENU_VIDEO_STYLE, TV_MENU_BRIGHTNESS, TV_MENU_SATURATION]
 
         def fetch() -> dict | None:
             try:
-                values = session.post(url, json={"nodes": [{"nodeid": n} for n in nodes]}, timeout=3).json()["values"]
+                body = {"nodes": [{"nodeid": n} for n in nodes]}
+                values = menu.ask("post", "menuitems/settings/current", json=body, timeout=3).json()["values"]
                 data = {v["value"]["Nodeid"]: v["value"].get("data") or {} for v in values}
                 category = TV_MENU_CATEGORIES.get(data.get(TV_MENU_STYLE, {}).get("activenode_id"), "video")
                 style = data.get(TV_MENU_VIDEO_STYLE, {}).get("selected_item", 1)
@@ -1103,18 +1109,25 @@ class Manager:
                 _LOGGER.debug("could not read the TV Ambilight style: %r", exc)
                 return None
 
-        wait = TV_STYLE_POLL_S
+        wait, quick_until = TV_STYLE_POLL_S, -1e9
         while True:
-            if self.settings.get("source") == "tv_style":
+            self._style_due.clear()
+            pause = None  # nobody needs the style: wait until the sync starts or the preset changes
+            if self.streamer.running and self.settings.get("source") == "tv_style":
                 tv = await self.hass.async_add_executor_job(fetch)
+                now = time.monotonic()
                 if tv and tv != self.settings.get("tv"):
                     self.settings["tv"] = tv
+                    quick_until = now + TV_STYLE_QUICK_FOR_S
                     self.notify()
                 # A TV that is off or unreachable is asked less and less often, up to every TV_BACKOFF_MAX_S.
                 wait = TV_STYLE_POLL_S if tv else min(TV_BACKOFF_MAX_S, wait * 2)
-            else:
-                wait = TV_STYLE_POLL_S
-            await asyncio.sleep(wait)
+                pause = TV_STYLE_QUICK_S if tv and now < quick_until else wait
+            try:
+                async with asyncio.timeout(pause):
+                    await self._style_due.wait()
+            except TimeoutError:
+                pass
 
     # ---- average screen color (for dashboards) -------------------------
     def start_color_poll(self) -> None:
@@ -1146,7 +1159,6 @@ class Manager:
         import requests
 
         tv = self.streamer.tv
-        session = tv.session()
         power_missing, power_known = -1e9, True
         silent = False  # the TV gave no answer at all, not even that it is in standby
 
@@ -1156,7 +1168,7 @@ class Manager:
             if time.monotonic() - power_missing < POWER_MISSING_S:
                 return False
             try:
-                power = session.get(tv.url("powerstate"), timeout=2)
+                power = tv.power.ask("get", "powerstate", timeout=2)
                 power_known = power.status_code not in (403, 404)  # e.g. a 65OLED934 and some Titan OS TVs
                 if not power_known:
                     power_missing = time.monotonic()
@@ -1173,7 +1185,7 @@ class Manager:
             try:
                 if in_standby():
                     return None
-                layer = tv.read(session)
+                layer = tv.read(tv.line)
                 color = self._average_color(layer)
                 self._tv_layer = layer if color else None
                 return color

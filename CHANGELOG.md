@@ -1,5 +1,10 @@
 # Changelog
 
+## Next version (not released yet)
+
+- **Fewer connections to the TV:** the colors and the power state now share one connection and one login. On TVs that are not a Google TV, such as Titan OS, the Ambilight menu shares it too.
+- **TV Ambilight Style asks the TV less:** its Ambilight menu is no longer read while the sync is off. It is read when the sync starts, then every 5 seconds instead of 2, and every second for a while after you change something in it.
+
 ## 0.13.1
 
 Restart Home Assistant after updating, then reload the browser page.

@@ -625,7 +625,8 @@ class Streamer:
         sampler, sampler_extra = ZoneSampler(), ZoneSampler()
 
         def reader() -> None:
-            s, pace = self.tv.session(), self.tv.pace()
+            s, pace = self.tv.line, self.tv.pace()
+            s.renew()  # a new start also gets over a connection the TV no longer likes
             while not stop.is_set():
                 t0 = time.perf_counter()
                 try:

@@ -8,8 +8,10 @@ Everything here does blocking network I/O and must run in the executor or a thre
 from __future__ import annotations
 
 import statistics
+import threading
 import time
 from collections.abc import Mapping
+from types import SimpleNamespace
 from typing import Any
 
 import requests
@@ -41,6 +43,9 @@ REST, REST_MAX, WENT_WELL = 7500, 120000, 24000
 # Titan OS TVs have been reported to refuse everything (until they are unplugged) after too many requests, and to have
 # new colors only every 0.1 s. One has been read about 7 times a second for days, so they are not asked much faster.
 CAREFUL_S, CAREFUL_MIN_S = 0.25, 0.1  # from the start of one read to the next: at first, and at best
+# Other requests hold up the colors when they share their connection. One that took longer than this gets a connection of
+# its own, until it was quick so many times in a row.
+HOLDS_UP_S, QUICK_AGAIN = 0.15, 12
 
 
 class TvAuthError(Exception):
@@ -121,6 +126,61 @@ class Pace:
             self.period = self.wait = 0.5
 
 
+class _Login(HTTPDigestAuth):
+    """One login for all threads. The original logs in again in every thread, and the executor of Home Assistant has many."""
+
+    def __init__(self, user: str, password: str | None) -> None:
+        super().__init__(user, password)
+        self._thread_local = SimpleNamespace()
+
+
+class Line(requests.Session):
+    """One connection with one login, for requests from several threads: they take turns."""
+
+    def __init__(self, user: str | None, password: str | None) -> None:
+        super().__init__()
+        self.verify = False  # self-signed certificate
+        self._login = (user, password)
+        self._turn = threading.Lock()
+        self.renew()
+
+    def renew(self) -> None:
+        """Connect and log in again with the next request."""
+        with self._turn:
+            self.close()
+            if self._login[0]:
+                self.auth = _Login(*self._login)
+
+    def request(self, *args: Any, **kwargs: Any) -> requests.Response:
+        with self._turn:
+            return super().request(*args, **kwargs)
+
+
+class SideRequests:
+    """What the TV is asked besides the colors: over their connection, unless that would hold them up."""
+
+    def __init__(self, tv: Tv, shared: bool) -> None:
+        self._tv, self._shared = tv, shared
+        self._own: Line | None = None
+        self._apart = 0  # so many quick answers are needed before the connection is shared again
+
+    def ask(self, method: str, path: str, **kwargs: Any) -> requests.Response:
+        apart = self._apart > 0 or not self._shared
+        if apart and self._own is None:
+            self._own = Line(self._tv.user, self._tv.password)
+        elif not apart and self._own is not None:
+            self._own.close()
+            self._own = None
+        started = time.monotonic()
+        try:
+            return getattr(self._own if apart else self._tv.line, method)(self._tv.url(path), **kwargs)
+        finally:
+            if time.monotonic() - started > HOLDS_UP_S:
+                self._apart = QUICK_AGAIN
+            elif self._apart:
+                self._apart -= 1
+
+
 class Tv:
     """One TV. `source` and `no_colors` change while it is read."""
 
@@ -131,6 +191,10 @@ class Tv:
         self.host, self.user, self.password = host, user, password
         self.scheme, self.port, self.version = scheme, port, version
         self.platform, self.experimental = platform, experimental
+        self.line = Line(user, password)  # the connection of the colors
+        # The power state is answered as quickly as the colors. The menu takes about 40 ms, which is two reads of a TV that
+        # is read quickly, but fits between two reads of the others, which are better off with a single login.
+        self.power, self.menu = SideRequests(self, True), SideRequests(self, experimental)
         self.source = MEASURED
         self.no_colors = False
         self.refuses = False  # it answers, but with "forbidden" or "not found" to what worked before
